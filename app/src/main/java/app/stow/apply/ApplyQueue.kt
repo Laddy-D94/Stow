@@ -8,13 +8,16 @@ class ApplyQueue(
     private val verifyEnabled: Boolean,
 ) {
     @Volatile var cancelled: Boolean = false
+    @Volatile var onStartItem: ((name: String, index: Int, total: Int) -> Unit)? = null
 
     suspend fun run(items: List<PreparedPlan>): QueueResult {
         val outcomes = mutableListOf<PlanOutcome>()
-        for (item in items) {
+        val total = items.size
+        for ((i, item) in items.withIndex()) {
             if (cancelled) {
                 return QueueResult(outcomes, cancelled = true)
             }
+            onStartItem?.invoke(item.plan.name, i + 1, total)
             outcomes += applyItem(item)
         }
         return QueueResult(outcomes, cancelled = false)

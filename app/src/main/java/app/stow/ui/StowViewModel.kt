@@ -1,7 +1,17 @@
 package app.stow.ui
 
+import android.content.Context
+import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.stow.MainActivity
+import app.stow.a11y.StowApplyService
+import app.stow.apply.AccessibilityFolderApplier
+import app.stow.apply.ApplyCopy
+import app.stow.apply.ApplyNotification
+import app.stow.apply.ApplyQueue
+import app.stow.apply.ApplySession
+import app.stow.apply.QueueResult
 import app.stow.model.ComponentRef
 import app.stow.model.FolderPlan
 import app.stow.model.LaunchableApp
@@ -22,6 +32,7 @@ import app.stow.planner.Templates
 import app.stow.planner.PlanValidator
 import app.stow.privilege.PrivilegeSnapshot
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +58,8 @@ data class StowUiState(
     val snapshotVerified: Boolean = false,
     val applyTarget: Boolean = false,
     val pendingApply: Boolean = false,
+    val overlayText: String? = null,
+    val applyResult: QueueResult? = null,
 )
 
 class StowViewModel(
@@ -56,11 +69,14 @@ class StowViewModel(
     private val snapshotProvider: suspend () -> WorkspaceSnapshot?,
     private val factsProvider: () -> DeviceFacts,
     private val privilegeProvider: () -> PrivilegeSnapshot,
+    private val appContext: Context,
 ) : ViewModel() {
     private val _ui = MutableStateFlow(StowUiState())
     val ui: StateFlow<StowUiState> = _ui.asStateFlow()
 
     private var snapshot: WorkspaceSnapshot? = null
+    private var pendingPlanId: String? = null
+    private var applyQueue: ApplyQueue? = null
 
     init {
         viewModelScope.launch {
@@ -81,6 +97,7 @@ class StowViewModel(
                     applyTarget = applyTarget,
                 )
             }
+            pendingPlanId?.let { openPlan(it) }
         }
     }
 
@@ -125,7 +142,12 @@ class StowViewModel(
     }
 
     fun openPlan(id: String) {
-        val plan = _ui.value.plans.find { it.id == id } ?: return
+        val plan = _ui.value.plans.find { it.id == id }
+        if (plan == null) {
+            pendingPlanId = id
+            return
+        }
+        pendingPlanId = null
         openEditor(plan)
     }
 
@@ -232,19 +254,64 @@ class StowViewModel(
                     review = review,
                     snapshotVerified = snapshot?.verified == true,
                     pendingApply = false,
+                    overlayText = null,
+                    applyResult = null,
                 )
             }
         }
     }
 
     fun confirmApply() {
-        _ui.update { state ->
-            if (!state.canApply) state
-            else state.copy(pendingApply = true)
+        val state = _ui.value
+        if (!state.canApply || state.pendingApply) return
+        val review = state.review ?: return
+        val catalog = state.catalog
+        val driver = AccessibilityFolderApplier(
+            service = { StowApplyService.instance },
+            snapshot = snapshotProvider,
+            labelOf = { ref -> catalog.find { it.component == ref }?.label ?: ref.packageName },
+        )
+        val queue = ApplyQueue(driver, review.verified)
+        queue.onStartItem = { name, index, total ->
+            _ui.update { it.copy(overlayText = ApplyCopy.overlay(name, index, total)) }
+        }
+        applyQueue = queue
+        StowApplyService.session = ApplySession()
+        StowApplyService.queue = queue
+        val first = review.items.firstOrNull()
+        val overlay = first?.let { ApplyCopy.overlay(it.plan.name, 1, review.items.size) }
+        _ui.update {
+            it.copy(pendingApply = true, overlayText = overlay, applyResult = null)
+        }
+        appContext.startActivity(
+            Intent(appContext, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+        )
+        ApplyNotification.show(appContext)
+        viewModelScope.launch(Dispatchers.Main) {
+            var result: QueueResult? = null
+            try {
+                result = queue.run(review.items)
+            } finally {
+                applyQueue = null
+                queue.onStartItem = null
+                StowApplyService.session = null
+                StowApplyService.queue = null
+                ApplyNotification.dismiss(appContext)
+                _ui.update {
+                    it.copy(pendingApply = false, overlayText = null, applyResult = result)
+                }
+            }
         }
     }
 
+    fun cancelApply() {
+        applyQueue?.cancelled = true
+    }
+
     fun goHome() {
+        if (_ui.value.pendingApply) return
         _ui.update {
             it.copy(
                 screen = Screen.Home,
@@ -254,6 +321,9 @@ class StowViewModel(
                 selected = emptySet(),
                 nameError = false,
                 review = null,
+                pendingApply = false,
+                overlayText = null,
+                applyResult = null,
             )
         }
     }
