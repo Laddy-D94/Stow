@@ -1,0 +1,21 @@
+{
+  "screens": [
+    {
+      "items": [
+        { "packageName": "com.android.chrome" },
+        {
+          "title": "Finance",
+          "items": [
+            { "packageName": "com.citi.citimobile" },
+            { "packageName": "com.paypal.android" }
+          ]
+        }
+      ]
+    }
+  ],
+  "hotseat": {
+    "items": [
+      { "packageName": "com.google.android.dialer" }
+    ]
+  }
+}
