@@ -25,7 +25,7 @@ class ApplyQueueTest {
             items = listOf(prepared("Finance", ReviewAction.SKIP, appsToAdd = emptyList())),
             driver = driver,
         )
-        assertEquals(listOf(PlanOutcome.Skipped("Finance")), result.outcomes)
+        assertEquals(listOf(PlanOutcome.Skipped("Finance", "plan-Finance")), result.outcomes)
         assertFalse(result.cancelled)
         assertTrue(driver.folderCreatorCalls.isEmpty())
         assertTrue(driver.gestureFallbackCalls.isEmpty())
@@ -39,7 +39,7 @@ class ApplyQueueTest {
             items = listOf(prepared("Finance", ReviewAction.MERGE, appsToAdd = emptyList())),
             driver = driver,
         )
-        assertEquals(listOf(PlanOutcome.Skipped("Finance")), result.outcomes)
+        assertEquals(listOf(PlanOutcome.Skipped("Finance", "plan-Finance")), result.outcomes)
         assertFalse(result.cancelled)
         assertTrue(driver.folderCreatorCalls.isEmpty())
         assertTrue(driver.gestureFallbackCalls.isEmpty())
@@ -51,7 +51,7 @@ class ApplyQueueTest {
         val driver = FakeApplyDriver()
         val item = prepared("Finance", ReviewAction.CREATE, appsToAdd = listOf(paypal, cash))
         val result = runQueue(items = listOf(item), driver = driver)
-        assertEquals(listOf(PlanOutcome.Created("Finance")), result.outcomes)
+        assertEquals(listOf(PlanOutcome.Created("Finance", "plan-Finance")), result.outcomes)
         assertFalse(result.cancelled)
         assertEquals(listOf("Finance" to listOf(paypal, cash)), driver.folderCreatorCalls)
         assertTrue(driver.gestureFallbackCalls.isEmpty())
@@ -63,7 +63,7 @@ class ApplyQueueTest {
         val driver = FakeApplyDriver()
         val item = prepared("Finance", ReviewAction.MERGE, appsToAdd = listOf(cash))
         val result = runQueue(items = listOf(item), driver = driver)
-        assertEquals(listOf(PlanOutcome.Merged("Finance", 1)), result.outcomes)
+        assertEquals(listOf(PlanOutcome.Merged("Finance", 1, "plan-Finance")), result.outcomes)
         assertEquals(1, driver.folderCreatorCalls.size)
         assertTrue(driver.gestureFallbackCalls.isEmpty())
     }
@@ -75,7 +75,7 @@ class ApplyQueueTest {
             items = listOf(prepared("Finance", ReviewAction.CREATE)),
             driver = driver,
         )
-        assertEquals(listOf(PlanOutcome.Created("Finance")), result.outcomes)
+        assertEquals(listOf(PlanOutcome.Created("Finance", "plan-Finance")), result.outcomes)
         assertEquals(2, driver.folderCreatorCalls.size)
         assertTrue(driver.gestureFallbackCalls.isEmpty())
     }
@@ -85,7 +85,7 @@ class ApplyQueueTest {
         val driver = FakeApplyDriver(failFirstNCreators = 2)
         val item = prepared("Finance", ReviewAction.CREATE, appsToAdd = listOf(paypal))
         val result = runQueue(items = listOf(item), driver = driver)
-        assertEquals(listOf(PlanOutcome.Created("Finance")), result.outcomes)
+        assertEquals(listOf(PlanOutcome.Created("Finance", "plan-Finance")), result.outcomes)
         assertEquals(2, driver.folderCreatorCalls.size)
         assertEquals(listOf("Finance" to listOf(paypal)), driver.gestureFallbackCalls)
     }
@@ -102,8 +102,8 @@ class ApplyQueueTest {
         )
         assertEquals(
             listOf(
-                PlanOutcome.Failed("Finance", "native apply failed"),
-                PlanOutcome.Created("Games"),
+                PlanOutcome.Failed("Finance", "native apply failed", "plan-Finance"),
+                PlanOutcome.Created("Games", "plan-Games"),
             ),
             result.outcomes,
         )
@@ -140,11 +140,30 @@ class ApplyQueueTest {
             apps = listOf(paypal, cash),
         )
         val result = runQueue(items = listOf(item), driver = driver, verifyEnabled = true)
-        assertEquals(listOf(PlanOutcome.Failed("Finance", "verify failed")), result.outcomes)
+        assertEquals(listOf(PlanOutcome.Failed("Finance", "verify failed", "plan-Finance")), result.outcomes)
         assertEquals(1, driver.folderCreatorCalls.size)
         assertEquals(
             listOf("Finance" to setOf("com.paypal.android", "com.squareup.cash")),
             driver.verifyCalls,
+        )
+    }
+
+    @Test
+    fun failedOutcomes_carryDistinctPlanIds_whenNamesMatch() {
+        val driver = FakeApplyDriver(failFirstNCreators = 4, gestureSucceeds = false)
+        val result = runQueue(
+            items = listOf(
+                prepared("Games", ReviewAction.CREATE, id = "games-a"),
+                prepared("Games", ReviewAction.CREATE, id = "games-b"),
+            ),
+            driver = driver,
+        )
+        assertEquals(
+            listOf(
+                PlanOutcome.Failed("Games", "native apply failed", "games-a"),
+                PlanOutcome.Failed("Games", "native apply failed", "games-b"),
+            ),
+            result.outcomes,
         )
     }
 
@@ -165,8 +184,9 @@ class ApplyQueueTest {
         appsToAdd: List<ComponentRef> = listOf(paypal),
         apps: List<ComponentRef> = appsToAdd,
         existingCount: Int = 0,
+        id: String = "plan-$name",
     ) = PreparedPlan(
-        plan = FolderPlan(id = "plan-$name", name = name, apps = apps),
+        plan = FolderPlan(id = id, name = name, apps = apps),
         appsToAdd = appsToAdd,
         action = action,
         existingCount = existingCount,

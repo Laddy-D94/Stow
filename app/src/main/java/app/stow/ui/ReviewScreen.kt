@@ -1,5 +1,9 @@
 package app.stow.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +25,7 @@ import app.stow.R
 import app.stow.apply.PlanOutcome
 import app.stow.apply.QueueResult
 import app.stow.apply.StowShortcut
+import app.stow.model.FolderPlan
 import app.stow.planner.PreparedPlan
 import app.stow.planner.ReviewAction
 
@@ -32,6 +37,10 @@ fun ReviewScreen(
 ) {
     val review = state.review ?: return
     val result = state.applyResult
+    val context = LocalContext.current
+    val notifyPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { onConfirm() }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -72,7 +81,12 @@ fun ReviewScreen(
                 }
             }
             Button(
-                onClick = onConfirm,
+                onClick = {
+                    val granted = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                        PackageManager.PERMISSION_GRANTED
+                    if (granted) onConfirm()
+                    else notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                },
                 enabled = state.canApply && !state.pendingApply,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -123,10 +137,7 @@ private fun ResultList(
                         )
                         Button(
                             onClick = {
-                                val plan = state.review?.items
-                                    ?.find { it.plan.name == outcome.name }
-                                    ?.plan
-                                    ?: state.plans.find { it.name == outcome.name }
+                                val plan = planFor(state, outcome.planId)
                                 if (plan != null) StowShortcut.requestPin(context, plan)
                             },
                         ) {
@@ -138,6 +149,10 @@ private fun ResultList(
         }
     }
 }
+
+private fun planFor(state: StowUiState, planId: String): FolderPlan? =
+    state.review?.items?.find { it.plan.id == planId }?.plan
+        ?: state.plans.find { it.id == planId }
 
 @Composable
 private fun preparedLine(item: PreparedPlan): String = when (item.action) {

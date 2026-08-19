@@ -25,28 +25,29 @@ class ApplyQueue(
 
     private suspend fun applyItem(item: PreparedPlan): PlanOutcome {
         val name = item.plan.name
+        val planId = item.plan.id
         if (item.action == ReviewAction.SKIP ||
             (item.action == ReviewAction.MERGE && item.appsToAdd.isEmpty())
         ) {
-            return PlanOutcome.Skipped(name)
+            return PlanOutcome.Skipped(name, planId)
         }
         val apps = item.appsToAdd
         val applied = driver.folderCreator(name, apps) ||
             driver.folderCreator(name, apps) ||
             driver.gestureFallback(name, apps)
         if (!applied) {
-            return PlanOutcome.Failed(name, "native apply failed")
+            return PlanOutcome.Failed(name, "native apply failed", planId)
         }
         if (verifyEnabled) {
             val packages = item.plan.apps.map { it.packageName }.toSet()
             if (!driver.verify(name, packages)) {
-                return PlanOutcome.Failed(name, "verify failed")
+                return PlanOutcome.Failed(name, "verify failed", planId)
             }
         }
         return when (item.action) {
-            ReviewAction.CREATE -> PlanOutcome.Created(name)
-            ReviewAction.MERGE -> PlanOutcome.Merged(name, apps.size)
-            ReviewAction.SKIP -> PlanOutcome.Skipped(name)
+            ReviewAction.CREATE -> PlanOutcome.Created(name, planId)
+            ReviewAction.MERGE -> PlanOutcome.Merged(name, apps.size, planId)
+            ReviewAction.SKIP -> PlanOutcome.Skipped(name, planId)
         }
     }
 }
