@@ -35,7 +35,7 @@ object AppQuery {
         plannedPackages: Set<String>,
         currentSelection: Set<ComponentRef>,
     ): Set<ComponentRef> {
-        val matches = filter(apps, query, filter, plannedPackages).map { it.component }
+        val matches = this.filter(apps, query, filter, plannedPackages).map { it.component }
         return currentSelection + matches
     }
 }
