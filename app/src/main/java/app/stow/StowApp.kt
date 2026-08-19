@@ -26,6 +26,7 @@ import app.stow.ui.ReviewScreen
 import app.stow.ui.Screen
 import app.stow.ui.StowTheme
 import app.stow.ui.StowViewModel
+import app.stow.workspace.ShizukuWorkspaceReader
 
 @Composable
 fun StowApp() {
@@ -87,6 +88,7 @@ fun StowApp() {
 }
 
 internal fun createStowViewModel(context: Context): StowViewModel {
+    val reader = ShizukuWorkspaceReader()
     return StowViewModel(
         store = DataStorePlanStore(context),
         matcher = TemplateMatcher(
@@ -102,7 +104,7 @@ internal fun createStowViewModel(context: Context): StowViewModel {
             }
             AppCatalog.load(context.packageManager, usage)
         },
-        snapshotProvider = { null },
+        snapshotProvider = { reader.snapshot() },
         factsProvider = { PrivilegeStatus.readFacts(context) },
         privilegeProvider = { PrivilegeStatus.snapshot(context) },
     )

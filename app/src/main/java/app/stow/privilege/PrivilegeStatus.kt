@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Process
 import android.provider.Settings
 import app.stow.planner.DeviceFacts
+import app.stow.workspace.ShizukuWorkspaceReader
 
 object PrivilegeStatus {
     private const val APPLY_SERVICE = "app.stow/.a11y.StowApplyService"
@@ -22,7 +23,7 @@ object PrivilegeStatus {
             APPLY_SERVICE in enabled || APPLY_SERVICE_FLAT in enabled
         return PrivilegeSnapshot(
             accessibilityEnabled = accessibilityEnabled,
-            shizukuReady = false,
+            shizukuReady = ShizukuWorkspaceReader().isReady(),
             usageStatsGranted = usageStatsAllowed(context),
         )
     }
