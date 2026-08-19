@@ -1,4 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Stow</string>
+    <string name="new_folder">New folder</string>
+    <string name="templates">Templates</string>
+    <string name="saved_plans">Saved plans</string>
+    <string name="no_plans">No saved plans</string>
+    <string name="add_to_queue">Add to queue</string>
+    <string name="apply_this">Apply this</string>
+    <string name="review_queue">Review queue</string>
+    <string name="queued">Queued</string>
+    <string name="plan_app_count">%d apps</string>
+    <string name="folder_name">Folder name</string>
+    <string name="name_error">Enter a folder name</string>
+    <string name="search_apps">Search apps</string>
+    <string name="select_all_matches">Select all matches</string>
+    <string name="save">Save</string>
+    <string name="back">Back</string>
+    <string name="filter_all">All</string>
+    <string name="filter_not_in_plan">Not in any plan</string>
+    <string name="filter_on_home">On home</string>
+    <string name="filter_not_on_home">Not on home</string>
+    <string name="merge_policy">Merge policy</string>
+    <string name="policy_merge">Merge</string>
+    <string name="policy_skip">Skip</string>
+    <string name="policy_replace">Replace</string>
+    <string name="accessibility_on">Accessibility: on</string>
+    <string name="accessibility_off">Accessibility: off</string>
+    <string name="shizuku_ready">Shizuku: ready</string>
+    <string name="shizuku_not_ready">Shizuku: not ready</string>
+    <string name="apply_target_yes">Apply target: yes</string>
+    <string name="apply_target_no">Apply target: no</string>
+    <string name="review_merge">%1$s — merge %2$d new (had %3$d)</string>
+    <string name="review_create">%1$s — create %2$d</string>
+    <string name="review_skip">%1$s — skip</string>
+    <string name="dropped_apps_warning">Some planned apps are not installed and will be skipped.</string>
+    <string name="unverified_layout">Unverified layout</string>
+    <string name="confirm_apply">Confirm</string>
 </resources>
