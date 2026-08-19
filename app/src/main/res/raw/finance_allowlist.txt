@@ -1,0 +1,7 @@
+com.citi.citimobile
+com.optum.mobile.OptumBank
+com.binance.dev
+com.paypal.android
+com.squareup.cash
+com.chase.sig.android
+com.infonow.bofa
