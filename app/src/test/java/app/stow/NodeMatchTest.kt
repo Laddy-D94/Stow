@@ -112,4 +112,28 @@ class NodeMatchTest {
             ),
         )
     }
+
+    @Test
+    fun editName_isNameField() {
+        assertTrue(NodeMatch.isNameField(text = "Edit Name", hint = "Edit Name"))
+        assertTrue(NodeMatch.isFolderNameField("com.google.android.apps.nexuslauncher:id/folder_name"))
+        assertFalse(NodeMatch.isFolderNameField("com.google.android.apps.nexuslauncher:id/workspace"))
+    }
+
+    @Test
+    fun workspaceAndAllApps_ids() {
+        assertTrue(NodeMatch.isWorkspaceContainer("com.google.android.apps.nexuslauncher:id/workspace"))
+        assertTrue(NodeMatch.isWorkspaceContainer("com.google.android.apps.nexuslauncher:id/hotseat"))
+        assertFalse(NodeMatch.isWorkspaceContainer("com.google.android.apps.nexuslauncher:id/search_container_workspace"))
+        assertTrue(NodeMatch.isAllAppsContainer("com.google.android.apps.nexuslauncher:id/apps_list_view"))
+        assertTrue(NodeMatch.isAllAppsContainer("com.google.android.apps.nexuslauncher:id/apps_view"))
+        assertTrue(NodeMatch.isAllAppsContainer("com.google.android.apps.nexuslauncher:id/search_container_all_apps"))
+        assertFalse(NodeMatch.isAllAppsContainer("com.google.android.apps.nexuslauncher:id/search_container_workspace"))
+        assertFalse(NodeMatch.isAllAppsContainer("com.google.android.apps.nexuslauncher:id/workspace"))
+    }
+
+    @Test
+    fun searchWebAndMore_isDrawerSearch() {
+        assertTrue(NodeMatch.isDrawerSearch(text = "Search web and more", desc = null, hint = "Search web and more"))
+    }
 }

@@ -33,6 +33,25 @@ object NodeMatch {
         return blob.contains("Folder", ignoreCase = true)
     }
 
+    fun isWorkspaceContainer(resourceId: String?): Boolean {
+        val id = resourceId ?: return false
+        return id.endsWith(":id/workspace") || id.endsWith(":id/hotseat")
+    }
+
+    fun isAllAppsContainer(resourceId: String?): Boolean {
+        val id = resourceId ?: return false
+        return id.endsWith(":id/apps_list_view") ||
+            id.endsWith(":id/apps_view") ||
+            id.endsWith(":id/search_container_all_apps") ||
+            id.endsWith(":id/all_apps_header") ||
+            id.endsWith(":id/all_apps_rv")
+    }
+
+    fun isFolderNameField(resourceId: String?): Boolean {
+        val id = resourceId ?: return false
+        return id.endsWith(":id/folder_name")
+    }
+
     /**
      * All Apps is open only when the drawer search field is present *and*
      * either that field sits near the top (Pixel All Apps) or an A–Z index
