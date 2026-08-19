@@ -76,11 +76,27 @@ class StowViewModel(
                     catalog = catalog,
                     privileges = privileges,
                     canApply = applyTarget && privileges.accessibilityEnabled,
-                    templates = matcher.visibleTemplates(),
+                    templates = templatesFor(privileges),
                     snapshotVerified = snapshot?.verified == true,
                     applyTarget = applyTarget,
                 )
             }
+        }
+    }
+
+    fun reloadFromProviders() {
+        val catalog = installedProvider()
+        val privileges = privilegeProvider()
+        val facts = factsProvider()
+        val applyTarget = DeviceProfile.canApply(facts)
+        _ui.update {
+            it.copy(
+                catalog = catalog,
+                privileges = privileges,
+                canApply = applyTarget && privileges.accessibilityEnabled,
+                templates = templatesFor(privileges),
+                applyTarget = applyTarget,
+            )
         }
     }
 
@@ -254,6 +270,10 @@ class StowViewModel(
             )
         }
     }
+
+    private fun templatesFor(privileges: PrivilegeSnapshot): List<TemplateDefinition> =
+        if (privileges.usageStatsGranted) matcher.visibleTemplates()
+        else matcher.visibleTemplates().filter { it.id != TemplateId.MOST_USED }
 
     private fun plannedPackages(plans: List<FolderPlan>): Set<String> =
         plans.flatMap { plan -> plan.apps.map { it.packageName } }.toSet()

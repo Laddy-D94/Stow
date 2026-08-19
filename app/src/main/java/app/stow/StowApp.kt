@@ -1,20 +1,25 @@
 package app.stow
 
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.stow.catalog.AppCatalog
 import app.stow.persist.DataStorePlanStore
 import app.stow.planner.AllowlistParser
-import app.stow.planner.DeviceFacts
 import app.stow.planner.TemplateMatcher
-import app.stow.privilege.PrivilegeSnapshot
+import app.stow.privilege.PrivilegeStatus
 import app.stow.ui.EditorScreen
 import app.stow.ui.HomeScreen
 import app.stow.ui.ReviewScreen
@@ -24,7 +29,8 @@ import app.stow.ui.StowViewModel
 
 @Composable
 fun StowApp() {
-    val context = LocalContext.current.applicationContext
+    val activity = LocalContext.current
+    val context = activity.applicationContext
     val vm: StowViewModel = viewModel(
         factory = remember {
             object : ViewModelProvider.Factory {
@@ -35,6 +41,16 @@ fun StowApp() {
             }
         },
     )
+    DisposableEffect(activity, vm) {
+        val owner = activity as LifecycleOwner
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.reloadFromProviders()
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
     val state by vm.ui.collectAsState()
     BackHandler(enabled = state.screen != Screen.Home) {
         vm.goHome()
@@ -71,24 +87,34 @@ fun StowApp() {
 }
 
 internal fun createStowViewModel(context: Context): StowViewModel {
-    val privileges = PrivilegeSnapshot(
-        accessibilityEnabled = false,
-        shizukuReady = false,
-        usageStatsGranted = false,
-    )
-    val matcher = TemplateMatcher(
-        googleExtraPackages = rawAllowlist(context, R.raw.google_extra_allowlist),
-        financePackages = rawAllowlist(context, R.raw.finance_allowlist),
-        usageStatsAvailable = privileges.usageStatsGranted,
-    )
     return StowViewModel(
         store = DataStorePlanStore(context),
-        matcher = matcher,
-        installedProvider = { emptyList() },
+        matcher = TemplateMatcher(
+            googleExtraPackages = rawAllowlist(context, R.raw.google_extra_allowlist),
+            financePackages = rawAllowlist(context, R.raw.finance_allowlist),
+            usageStatsAvailable = true,
+        ),
+        installedProvider = {
+            val usage = if (PrivilegeStatus.snapshot(context).usageStatsGranted) {
+                usageByPackage(context)
+            } else {
+                emptyMap()
+            }
+            AppCatalog.load(context.packageManager, usage)
+        },
         snapshotProvider = { null },
-        factsProvider = { DeviceFacts("", "", -1L) },
-        privilegeProvider = { privileges },
+        factsProvider = { PrivilegeStatus.readFacts(context) },
+        privilegeProvider = { PrivilegeStatus.snapshot(context) },
     )
+}
+
+private fun usageByPackage(context: Context): Map<String, Long> {
+    val usm = context.getSystemService(UsageStatsManager::class.java) ?: return emptyMap()
+    val end = System.currentTimeMillis()
+    val start = end - 14L * 24 * 60 * 60 * 1000
+    return usm.queryAndAggregateUsageStats(start, end).mapValues { (_, stats) ->
+        stats.totalTimeInForeground
+    }
 }
 
 private fun rawAllowlist(context: Context, id: Int): Set<String> {

@@ -36,4 +36,7 @@
     <string name="dropped_apps_warning">Some planned apps are not installed and will be skipped.</string>
     <string name="unverified_layout">Unverified layout</string>
     <string name="confirm_apply">Confirm</string>
+    <string name="usage_stats_on">Usage access: on</string>
+    <string name="usage_stats_off">Usage access: off</string>
+    <string name="a11y_description">Stow uses Accessibility only while creating Pixel folders you confirmed. It does not read keystrokes or other apps.</string>
 </resources>

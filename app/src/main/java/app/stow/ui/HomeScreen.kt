@@ -57,6 +57,7 @@ fun HomeScreen(
                     accessibilityEnabled = state.privileges.accessibilityEnabled,
                     shizukuReady = state.privileges.shizukuReady,
                     applyTarget = state.applyTarget,
+                    usageStatsGranted = state.privileges.usageStatsGranted,
                 )
             }
             item {
