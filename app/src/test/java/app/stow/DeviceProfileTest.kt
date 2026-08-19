@@ -46,4 +46,25 @@ class DeviceProfileTest {
         )
         assertFalse(DeviceProfile.canApply(facts))
     }
+
+    @Test
+    fun pickLauncher_prefersPixelWhenResolverAndAutoToolsAlsoHome() {
+        val picked = DeviceProfile.pickLauncherPackage(
+            resolvedPackage = "android",
+            homePackages = listOf(
+                "com.google.android.apps.nexuslauncher",
+                "com.joaomgcd.autotools",
+            ),
+        )
+        assertTrue(picked == DeviceProfile.LAUNCHER)
+    }
+
+    @Test
+    fun pickLauncher_keepsPixelWhenResolved() {
+        val picked = DeviceProfile.pickLauncherPackage(
+            resolvedPackage = DeviceProfile.LAUNCHER,
+            homePackages = listOf(DeviceProfile.LAUNCHER, "com.joaomgcd.autotools"),
+        )
+        assertTrue(picked == DeviceProfile.LAUNCHER)
+    }
 }

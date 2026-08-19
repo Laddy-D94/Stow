@@ -15,4 +15,19 @@ object DeviceProfile {
         facts.product == PRODUCT &&
             facts.launcherPackage == LAUNCHER &&
             facts.launcherVersionCode == LAUNCHER_VERSION_CODE
+
+    /**
+     * [PackageManager.resolveActivity] returns ResolverActivity when more than
+     * one HOME is default (Pixel + AutoTools on this phone). Prefer Pixel.
+     */
+    fun pickLauncherPackage(resolvedPackage: String?, homePackages: List<String>): String {
+        if (resolvedPackage == LAUNCHER) return LAUNCHER
+        if (LAUNCHER in homePackages) return LAUNCHER
+        val skip = setOf("", "android", "com.android.settings")
+        fun usable(pkg: String) =
+            pkg !in skip && !pkg.startsWith("com.android.internal")
+        val resolved = resolvedPackage.orEmpty()
+        if (usable(resolved)) return resolved
+        return homePackages.firstOrNull(::usable).orEmpty()
+    }
 }

@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Process
 import android.provider.Settings
 import app.stow.planner.DeviceFacts
+import app.stow.planner.DeviceProfile
 import rikka.shizuku.Shizuku
 
 object PrivilegeStatus {
@@ -42,12 +43,11 @@ object PrivilegeStatus {
     fun readFacts(context: Context): DeviceFacts {
         val pm = context.packageManager
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val resolved = pm.resolveActivity(
-            home,
-            PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
-        )
-        val launcher = resolved?.activityInfo?.packageName
-        if (launcher.isNullOrEmpty()) {
+        val flags = PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+        val resolved = pm.resolveActivity(home, flags)
+        val homes = pm.queryIntentActivities(home, flags).mapNotNull { it.activityInfo?.packageName }
+        val launcher = DeviceProfile.pickLauncherPackage(resolved?.activityInfo?.packageName, homes)
+        if (launcher.isEmpty()) {
             return DeviceFacts(Build.PRODUCT, "", -1L)
         }
         return try {
