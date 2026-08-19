@@ -69,8 +69,7 @@ class AccessibilityFolderApplier(
             if (remaining.isNotEmpty() && !addRemaining(svc, planName, remaining)) {
                 return@withContext false
             }
-            sweepParkedIcons(svc, planName, apps)
-            true
+            return@withContext sweepParkedIcons(svc, planName, apps)
         }
 
     override suspend fun verify(planName: String, packages: Set<String>): Boolean =
@@ -82,7 +81,7 @@ class AccessibilityFolderApplier(
                 return@withContext packages.all { it in folder.packages }
             }
             val root = service()?.rootInActiveWindow ?: return@withContext false
-            collect(root).any { named(it, planName) }
+            collect(root).any { isFolderNode(it, planName) }
         }
 
     private suspend fun openAndNameFolder(
@@ -129,7 +128,7 @@ class AccessibilityFolderApplier(
         if (!canGesture(svc)) return false
         for (app in remaining) {
             val tree = nodesOf(svc) ?: return false
-            val folder = tree.firstOrNull { named(it, planName) } ?: return false
+            val folder = tree.firstOrNull { isFolderNode(it, planName) } ?: return false
             val dest = center(folder) ?: return false
             val icon = findIcon(tree, labelOf(app), excluding = folder) ?: return false
             val from = center(icon) ?: return false
@@ -144,20 +143,24 @@ class AccessibilityFolderApplier(
         svc: AccessibilityService,
         planName: String,
         apps: List<ComponentRef>,
-    ) {
+    ): Boolean {
         svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
         delay(SETTLE_MS)
-        if (!canGesture(svc)) return
+        if (!canGesture(svc)) return false
         for (app in apps) {
-            val tree = nodesOf(svc) ?: return
-            val folder = tree.firstOrNull { named(it, planName) } ?: return
-            val dest = center(folder) ?: return
+            val tree = nodesOf(svc) ?: return false
+            val folder = tree.firstOrNull { isFolderNode(it, planName) } ?: return false
+            val dest = center(folder) ?: return false
             val parked = findIcon(tree, labelOf(app), excluding = folder) ?: continue
-            val from = center(parked) ?: continue
-            drag(svc, from, dest, MustangProfile.hoverDwellMs)
+            val from = center(parked) ?: return false
+            if (!drag(svc, from, dest, MustangProfile.hoverDwellMs)) return false
             delay(SETTLE_MS)
-            if (!canGesture(svc)) return
+            if (!canGesture(svc)) return false
+            val after = nodesOf(svc) ?: return false
+            val folderAfter = after.firstOrNull { isFolderNode(it, planName) } ?: return false
+            if (findIcon(after, labelOf(app), excluding = folderAfter) != null) return false
         }
+        return true
     }
 
     private fun canGesture(svc: AccessibilityService): Boolean =
@@ -180,11 +183,15 @@ class AccessibilityFolderApplier(
         dwellMs: Long,
     ): Boolean {
         if (!canGesture(svc)) return false
+        val pickupPath = Path().apply { moveTo(from.first, from.second) }
+        val pickup = GestureDescription.StrokeDescription(pickupPath, 0, PICKUP_MS, true)
+        if (!dispatch(svc, pickup)) return false
+        if (!canGesture(svc)) return false
         val movePath = Path().apply {
             moveTo(from.first, from.second)
             lineTo(to.first, to.second)
         }
-        val move = GestureDescription.StrokeDescription(movePath, 0, MOVE_MS, true)
+        val move = pickup.continueStroke(movePath, 0, MOVE_MS, true)
         if (!dispatch(svc, move)) return false
         if (!canGesture(svc)) return false
         val holdPath = Path().apply { moveTo(to.first, to.second) }
@@ -226,6 +233,7 @@ class AccessibilityFolderApplier(
 
     companion object {
         private const val SETTLE_MS = 400L
+        private const val PICKUP_MS = 500L
         private const val MOVE_MS = 350L
         private const val TAP_MS = 50L
         private const val GESTURE_TIMEOUT_MS = 5_000L
@@ -272,6 +280,14 @@ class AccessibilityFolderApplier(
         private fun named(node: AccessibilityNodeInfo, name: String): Boolean =
             nodeText(node).equals(name, ignoreCase = true) ||
                 nodeDesc(node).equals(name, ignoreCase = true)
+
+        private fun isFolderNode(node: AccessibilityNodeInfo, name: String): Boolean {
+            if (!named(node, name)) return false
+            if (isNameFieldNode(node)) return false
+            val cls = node.className?.toString().orEmpty()
+            if (cls.contains("EditText")) return false
+            return true
+        }
 
         private fun findCheckable(
             nodes: List<AccessibilityNodeInfo>,
