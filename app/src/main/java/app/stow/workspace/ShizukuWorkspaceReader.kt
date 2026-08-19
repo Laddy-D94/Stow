@@ -2,7 +2,10 @@ package app.stow.workspace
 
 import android.content.pm.PackageManager
 import app.stow.model.WorkspaceSnapshot
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
@@ -18,15 +21,28 @@ class ShizukuWorkspaceReader : WorkspaceReader {
 
     override suspend fun snapshot(): WorkspaceSnapshot {
         if (!isReady()) return WorkspaceSnapshot.unverified()
-        return try {
-            withContext(Dispatchers.IO) {
-                val process = newProcess(arrayOf("sh", "-c", COMMAND), null, null)
-                val stdout = process.inputStream.bufferedReader().use { it.readText() }
-                process.waitFor()
-                WorkspaceReaderGate.fromCommandOutput(stdout)
+        return withContext(Dispatchers.IO) {
+            var process: Process? = null
+            try {
+                coroutineScope {
+                    val proc = newProcess(arrayOf("sh", "-c", COMMAND), null, null)
+                    process = proc
+                    val stdout = async {
+                        proc.inputStream.bufferedReader().use { it.readText() }
+                    }
+                    val finished = proc.waitFor(SNAPSHOT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    if (!finished) {
+                        proc.destroy()
+                        stdout.cancel()
+                        return@coroutineScope WorkspaceSnapshot.unverified()
+                    }
+                    WorkspaceReaderGate.fromCommandOutput(stdout.await())
+                }
+            } catch (_: Exception) {
+                WorkspaceSnapshot.unverified()
+            } finally {
+                process?.destroy()
             }
-        } catch (_: Exception) {
-            WorkspaceSnapshot.unverified()
         }
     }
 
@@ -43,6 +59,7 @@ class ShizukuWorkspaceReader : WorkspaceReader {
     }
 
     companion object {
+        private const val SNAPSHOT_TIMEOUT_MS = 10_000L
         private const val COMMAND =
             "cmd app_function execute-app-function --package com.google.android.apps.nexuslauncher --function com.android.launcher3.appfunctions.workspace.WorkspaceAppFunctions#getCurrentWorkspace --parameters {}"
     }

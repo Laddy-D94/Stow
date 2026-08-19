@@ -32,15 +32,18 @@ class ApplyQueue(
             return PlanOutcome.Skipped(name, planId)
         }
         val apps = item.appsToAdd
-        val applied = driver.folderCreator(name, apps) ||
+        val applied = if (item.action == ReviewAction.MERGE) {
+            driver.mergeInto(name, apps) || driver.mergeInto(name, apps)
+        } else {
             driver.folderCreator(name, apps) ||
-            driver.gestureFallback(name, apps)
+                driver.folderCreator(name, apps) ||
+                driver.gestureFallback(name, apps)
+        }
         if (!applied) {
             return PlanOutcome.Failed(name, "native apply failed", planId)
         }
         if (verifyEnabled) {
-            val packages = item.plan.apps.map { it.packageName }.toSet()
-            if (!driver.verify(name, packages)) {
+            if (!driver.verify(name, item.verifyPackages())) {
                 return PlanOutcome.Failed(name, "verify failed", planId)
             }
         }

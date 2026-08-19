@@ -1,10 +1,8 @@
 package app.stow.ui
 
 import android.content.Context
-import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import app.stow.MainActivity
 import app.stow.a11y.StowApplyService
 import app.stow.apply.AccessibilityFolderApplier
 import app.stow.apply.ApplyCopy
@@ -33,6 +31,7 @@ import app.stow.planner.PlanValidator
 import app.stow.privilege.PrivilegeSnapshot
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,7 +64,7 @@ data class StowUiState(
 class StowViewModel(
     private val store: PlanStore,
     private val matcher: TemplateMatcher,
-    private val installedProvider: () -> List<LaunchableApp>,
+    private val installedProvider: (Set<String>) -> List<LaunchableApp>,
     private val snapshotProvider: suspend () -> WorkspaceSnapshot?,
     private val factsProvider: () -> DeviceFacts,
     private val privilegeProvider: () -> PrivilegeSnapshot,
@@ -81,10 +80,10 @@ class StowViewModel(
     init {
         viewModelScope.launch {
             val plans = store.load()
-            val catalog = installedProvider()
             val privileges = privilegeProvider()
             val facts = factsProvider()
-            snapshot = snapshotProvider()
+            snapshot = withContext(Dispatchers.IO) { snapshotProvider() }
+            val catalog = installedProvider(snapshot?.homePackages.orEmpty())
             val applyTarget = DeviceProfile.canApply(facts)
             _ui.update {
                 it.copy(
@@ -102,18 +101,24 @@ class StowViewModel(
     }
 
     fun reloadFromProviders() {
-        val catalog = installedProvider()
-        val privileges = privilegeProvider()
-        val facts = factsProvider()
-        val applyTarget = DeviceProfile.canApply(facts)
-        _ui.update {
-            it.copy(
-                catalog = catalog,
-                privileges = privileges,
-                canApply = applyTarget && privileges.accessibilityEnabled,
-                templates = templatesFor(privileges),
-                applyTarget = applyTarget,
-            )
+        viewModelScope.launch {
+            val privileges = privilegeProvider()
+            val facts = factsProvider()
+            val applyTarget = DeviceProfile.canApply(facts)
+            if (privileges.shizukuReady) {
+                snapshot = withContext(Dispatchers.IO) { snapshotProvider() }
+            }
+            val catalog = installedProvider(snapshot?.homePackages.orEmpty())
+            _ui.update {
+                it.copy(
+                    catalog = catalog,
+                    privileges = privileges,
+                    canApply = applyTarget && privileges.accessibilityEnabled,
+                    templates = templatesFor(privileges),
+                    applyTarget = applyTarget,
+                    snapshotVerified = snapshot?.verified == true,
+                )
+            }
         }
     }
 
@@ -175,7 +180,7 @@ class StowViewModel(
 
     fun selectAllMatches() {
         _ui.update { state ->
-            val plannedPackages = plannedPackages(state.plans)
+            val plannedPackages = AppQuery.plannedPackages(state.plans, excludePlanId = state.editor?.id)
             state.copy(
                 selected = AppQuery.selectAllMatches(
                     apps = state.catalog,
@@ -243,7 +248,7 @@ class StowViewModel(
 
     fun prepareReview() {
         viewModelScope.launch {
-            snapshot = snapshotProvider()
+            snapshot = withContext(Dispatchers.IO) { snapshotProvider() }
             val state = _ui.value
             val queued = state.queueIds.mapNotNull { id -> state.plans.find { it.id == id } }
             val installed = state.catalog.map { it.component }.toSet()
@@ -283,11 +288,6 @@ class StowViewModel(
         _ui.update {
             it.copy(pendingApply = true, overlayText = overlay, applyResult = null)
         }
-        appContext.startActivity(
-            Intent(appContext, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
-        )
         ApplyNotification.show(appContext)
         viewModelScope.launch(Dispatchers.Main) {
             var result: QueueResult? = null
@@ -344,7 +344,4 @@ class StowViewModel(
     private fun templatesFor(privileges: PrivilegeSnapshot): List<TemplateDefinition> =
         if (privileges.usageStatsGranted) matcher.visibleTemplates()
         else matcher.visibleTemplates().filter { it.id != TemplateId.MOST_USED }
-
-    private fun plannedPackages(plans: List<FolderPlan>): Set<String> =
-        plans.flatMap { plan -> plan.apps.map { it.packageName } }.toSet()
 }

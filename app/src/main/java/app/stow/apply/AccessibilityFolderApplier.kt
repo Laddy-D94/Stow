@@ -21,9 +21,12 @@ class AccessibilityFolderApplier(
     private val snapshot: suspend () -> WorkspaceSnapshot?,
     private val labelOf: (ComponentRef) -> String,
 ) : ApplyDriver {
+    private var parkIndex = 0
+
     override suspend fun folderCreator(planName: String, apps: List<ComponentRef>): Boolean =
         withContext(Dispatchers.Main) {
             val svc = service() ?: return@withContext false
+            if (!ensureLauncherFront(svc)) return@withContext false
             var nodes = nodesOf(svc) ?: return@withContext false
             val formVisible = nodes.any(::isNameFieldNode) && nodes.any(::isAddNode)
             if (!formVisible) {
@@ -49,18 +52,13 @@ class AccessibilityFolderApplier(
         withContext(Dispatchers.Main) {
             val svc = service() ?: return@withContext false
             if (!screenOn(svc)) return@withContext false
-            if (!launcherInFront(svc)) return@withContext false
-            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-            delay(SETTLE_MS)
+            parkIndex = 0
+            if (!ensureLauncherFront(svc)) return@withContext false
+            if (apps.isEmpty()) return@withContext false
+            val pair = ensureTwoWorkspaceIcons(svc, apps) ?: return@withContext false
             if (!canGesture(svc)) return@withContext false
-            if (apps.size < 2) return@withContext false
-            val nodes = nodesOf(svc) ?: return@withContext false
-            val labelA = labelOf(apps[0])
-            val labelB = labelOf(apps[1])
-            val iconA = findIcon(nodes, labelA) ?: return@withContext false
-            val iconB = findIcon(nodes, labelB, excluding = iconA) ?: return@withContext false
-            val from = center(iconA) ?: return@withContext false
-            val to = center(iconB) ?: return@withContext false
+            val from = center(pair.first) ?: return@withContext false
+            val to = center(pair.second) ?: return@withContext false
             if (!drag(svc, from, to, MustangProfile.hoverDwellMs)) return@withContext false
             delay(SETTLE_MS)
             if (!canGesture(svc)) return@withContext false
@@ -68,6 +66,21 @@ class AccessibilityFolderApplier(
             val remaining = apps.drop(2)
             if (remaining.isNotEmpty() && !addRemaining(svc, planName, remaining)) {
                 return@withContext false
+            }
+            return@withContext sweepParkedIcons(svc, planName, apps)
+        }
+
+    override suspend fun mergeInto(planName: String, apps: List<ComponentRef>): Boolean =
+        withContext(Dispatchers.Main) {
+            val svc = service() ?: return@withContext false
+            if (!screenOn(svc)) return@withContext false
+            parkIndex = 0
+            if (!ensureLauncherFront(svc)) return@withContext false
+            if (apps.isEmpty()) return@withContext true
+            if (addViaManageApps(svc, planName, apps)) return@withContext true
+            if (!ensureLauncherFront(svc)) return@withContext false
+            for (app in apps) {
+                if (!dragAppIntoFolder(svc, planName, app)) return@withContext false
             }
             return@withContext sweepParkedIcons(svc, planName, apps)
         }
@@ -84,6 +97,119 @@ class AccessibilityFolderApplier(
             collect(root).any { isFolderNode(it, planName) }
         }
 
+    private suspend fun ensureLauncherFront(svc: AccessibilityService): Boolean {
+        if (!screenOn(svc)) return false
+        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+        repeat(LAUNCHER_WAIT_POLLS) {
+            delay(LAUNCHER_POLL_MS)
+            if (launcherInFront(svc) && screenOn(svc)) return true
+        }
+        return launcherInFront(svc) && screenOn(svc)
+    }
+
+    private suspend fun ensureTwoWorkspaceIcons(
+        svc: AccessibilityService,
+        apps: List<ComponentRef>,
+    ): Pair<AccessibilityNodeInfo, AccessibilityNodeInfo>? {
+        val labelA = labelOf(apps[0])
+        val labelB = labelOf(apps.getOrElse(1) { apps[0] })
+        val missingApp = { haveA: Boolean ->
+            if (!haveA) apps[0] else apps.getOrElse(1) { apps[0] }
+        }
+        repeat(3) {
+            if (!ensureLauncherFront(svc)) return null
+            val tree = nodesOf(svc) ?: return null
+            val a = findIcon(tree, labelA)
+            val b = findIcon(tree, labelB, excluding = a)
+            if (a != null && b != null) return a to b
+            if (!parkFromDrawer(svc, missingApp(a != null))) return null
+        }
+        if (!ensureLauncherFront(svc)) return null
+        val tree = nodesOf(svc) ?: return null
+        val a = findIcon(tree, labelA) ?: return null
+        val b = findIcon(tree, labelB, excluding = a) ?: return null
+        return a to b
+    }
+
+    private suspend fun parkFromDrawer(svc: AccessibilityService, app: ComponentRef): Boolean {
+        if (!openAppDrawer(svc)) return false
+        val label = labelOf(app)
+        searchDrawer(svc, label)
+        val tree = nodesOf(svc) ?: return false
+        val icon = findIcon(tree, label) ?: return false
+        val from = center(icon) ?: return false
+        val dest = parkingSpot(svc)
+        val parked = if (canGesture(svc)) {
+            drag(svc, from, dest, MustangProfile.hoverDwellMs)
+        } else {
+            false
+        }
+        if (!parked) {
+            if (!longPress(svc, from)) return false
+            delay(SETTLE_MS)
+            val addHome = nodesOf(svc)?.firstOrNull(::isAddToHomeNode) ?: return false
+            if (!click(addHome)) return false
+        }
+        delay(SETTLE_MS)
+        return ensureLauncherFront(svc)
+    }
+
+    private suspend fun openAppDrawer(svc: AccessibilityService): Boolean {
+        if (!ensureLauncherFront(svc)) return false
+        if (drawerOpen(svc)) return true
+        val allApps = nodesOf(svc)?.firstOrNull(::isAllAppsNode)
+        if (allApps != null && click(allApps)) {
+            delay(SETTLE_MS)
+            if (drawerOpen(svc)) return true
+        }
+        val dm = svc.resources.displayMetrics
+        val x = dm.widthPixels / 2f
+        if (!swipe(svc, x to dm.heightPixels * 0.90f, x to dm.heightPixels * 0.30f)) {
+            return false
+        }
+        delay(SETTLE_MS)
+        return drawerOpen(svc) || nodesOf(svc) != null
+    }
+
+    private suspend fun searchDrawer(svc: AccessibilityService, label: String) {
+        val field = nodesOf(svc)?.firstOrNull(::isDrawerSearchNode) ?: return
+        setText(field, label)
+        delay(SETTLE_MS)
+    }
+
+    private suspend fun addViaManageApps(
+        svc: AccessibilityService,
+        planName: String,
+        apps: List<ComponentRef>,
+    ): Boolean {
+        val folder = nodesOf(svc)?.firstOrNull { isFolderNode(it, planName) } ?: return false
+        if (!click(folder)) return false
+        delay(SETTLE_MS)
+        return addRemaining(svc, planName, apps, allowDragFallback = false)
+    }
+
+    private suspend fun dragAppIntoFolder(
+        svc: AccessibilityService,
+        planName: String,
+        app: ComponentRef,
+    ): Boolean {
+        var tree = nodesOf(svc) ?: return false
+        var folder = tree.firstOrNull { isFolderNode(it, planName) } ?: return false
+        var icon = findIcon(tree, labelOf(app), excluding = folder)
+        if (icon == null) {
+            if (!parkFromDrawer(svc, app)) return false
+            if (!ensureLauncherFront(svc)) return false
+            tree = nodesOf(svc) ?: return false
+            folder = tree.firstOrNull { isFolderNode(it, planName) } ?: return false
+            icon = findIcon(tree, labelOf(app), excluding = folder) ?: return false
+        }
+        val dest = center(folder) ?: return false
+        val from = center(icon) ?: return false
+        if (!drag(svc, from, dest, MustangProfile.hoverDwellMs)) return false
+        delay(SETTLE_MS)
+        return canGesture(svc)
+    }
+
     private suspend fun openAndNameFolder(
         svc: AccessibilityService,
         planName: String,
@@ -91,7 +217,7 @@ class AccessibilityFolderApplier(
     ): Boolean {
         var nodes = nodesOf(svc) ?: return false
         if (nodes.none(::isNameFieldNode)) {
-            val folder = nodes.firstOrNull { named(it, planName) || named(it, "Folder") }
+            val folder = nodes.firstOrNull { isFolderNode(it, planName) || isFolderNode(it, "Folder") }
             if (folder != null) {
                 if (!click(folder)) return false
             } else if (!tap(svc, drop.first, drop.second)) {
@@ -109,6 +235,7 @@ class AccessibilityFolderApplier(
         svc: AccessibilityService,
         planName: String,
         remaining: List<ComponentRef>,
+        allowDragFallback: Boolean = true,
     ): Boolean {
         val open = nodesOf(svc) ?: return false
         val manage = open.firstOrNull(::isManageAppsNode)
@@ -123,18 +250,10 @@ class AccessibilityFolderApplier(
             val add = nodesOf(svc)?.firstOrNull(::isAddNode) ?: return false
             return click(add)
         }
-        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-        delay(SETTLE_MS)
-        if (!canGesture(svc)) return false
+        if (!allowDragFallback) return false
+        if (!ensureLauncherFront(svc)) return false
         for (app in remaining) {
-            val tree = nodesOf(svc) ?: return false
-            val folder = tree.firstOrNull { isFolderNode(it, planName) } ?: return false
-            val dest = center(folder) ?: return false
-            val icon = findIcon(tree, labelOf(app), excluding = folder) ?: return false
-            val from = center(icon) ?: return false
-            if (!drag(svc, from, dest, MustangProfile.hoverDwellMs)) return false
-            delay(SETTLE_MS)
-            if (!canGesture(svc)) return false
+            if (!dragAppIntoFolder(svc, planName, app)) return false
         }
         return true
     }
@@ -144,9 +263,7 @@ class AccessibilityFolderApplier(
         planName: String,
         apps: List<ComponentRef>,
     ): Boolean {
-        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-        delay(SETTLE_MS)
-        if (!canGesture(svc)) return false
+        if (!ensureLauncherFront(svc)) return false
         for (app in apps) {
             val tree = nodesOf(svc) ?: return false
             val folder = tree.firstOrNull { isFolderNode(it, planName) } ?: return false
@@ -176,6 +293,24 @@ class AccessibilityFolderApplier(
         return root.packageName?.toString() == MustangProfile.LAUNCHER
     }
 
+    private fun drawerOpen(svc: AccessibilityService): Boolean =
+        nodesOf(svc)?.any(::isDrawerSearchNode) == true
+
+    private fun parkingSpot(svc: AccessibilityService): Pair<Float, Float> {
+        val dm = svc.resources.displayMetrics
+        val spots = listOf(
+            0.25f to 0.22f,
+            0.50f to 0.22f,
+            0.75f to 0.22f,
+            0.25f to 0.38f,
+            0.50f to 0.38f,
+            0.75f to 0.38f,
+        )
+        val (nx, ny) = spots[parkIndex % spots.size]
+        parkIndex++
+        return dm.widthPixels * nx to dm.heightPixels * ny
+    }
+
     private suspend fun drag(
         svc: AccessibilityService,
         from: Pair<Float, Float>,
@@ -203,6 +338,27 @@ class AccessibilityFolderApplier(
         if (!canGesture(svc)) return false
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0, TAP_MS)
+        return dispatch(svc, stroke)
+    }
+
+    private suspend fun longPress(svc: AccessibilityService, at: Pair<Float, Float>): Boolean {
+        if (!canGesture(svc)) return false
+        val path = Path().apply { moveTo(at.first, at.second) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, PICKUP_MS)
+        return dispatch(svc, stroke)
+    }
+
+    private suspend fun swipe(
+        svc: AccessibilityService,
+        from: Pair<Float, Float>,
+        to: Pair<Float, Float>,
+    ): Boolean {
+        if (!canGesture(svc)) return false
+        val path = Path().apply {
+            moveTo(from.first, from.second)
+            lineTo(to.first, to.second)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0, SWIPE_MS)
         return dispatch(svc, stroke)
     }
 
@@ -236,8 +392,12 @@ class AccessibilityFolderApplier(
         private const val PICKUP_MS = 500L
         private const val MOVE_MS = 350L
         private const val TAP_MS = 50L
+        private const val SWIPE_MS = 350L
         private const val GESTURE_TIMEOUT_MS = 5_000L
+        private const val LAUNCHER_POLL_MS = 150L
+        private const val LAUNCHER_WAIT_POLLS = 20
         private val manageAppsLabels = listOf("Manage apps", "Add apps")
+        private val allAppsLabels = listOf("All apps", "Apps")
 
         private fun nodesOf(svc: AccessibilityService): List<AccessibilityNodeInfo>? {
             val root = svc.rootInActiveWindow ?: return null
@@ -275,6 +435,30 @@ class AccessibilityFolderApplier(
             val t = nodeText(node)
             val d = nodeDesc(node)
             return t in manageAppsLabels || d in manageAppsLabels
+        }
+
+        private fun isAllAppsNode(node: AccessibilityNodeInfo): Boolean {
+            val t = nodeText(node)
+            val d = nodeDesc(node)
+            return t in allAppsLabels || d in allAppsLabels
+        }
+
+        private fun isDrawerSearchNode(node: AccessibilityNodeInfo): Boolean {
+            val editable = node.isEditable ||
+                node.className?.toString().orEmpty().contains("EditText")
+            if (!editable) return false
+            val blob = listOf(nodeText(node), nodeDesc(node), node.hintText?.toString())
+                .mapNotNull { it }
+                .joinToString(" ")
+                .lowercase()
+            return "search" in blob
+        }
+
+        private fun isAddToHomeNode(node: AccessibilityNodeInfo): Boolean {
+            val blob = listOf(nodeText(node), nodeDesc(node))
+                .mapNotNull { it }
+                .joinToString(" ")
+            return blob.contains("Add to home", ignoreCase = true)
         }
 
         private fun named(node: AccessibilityNodeInfo, name: String): Boolean =

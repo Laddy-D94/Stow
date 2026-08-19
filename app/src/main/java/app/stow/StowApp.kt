@@ -124,13 +124,13 @@ internal fun createStowViewModel(context: Context): StowViewModel {
             financePackages = rawAllowlist(context, R.raw.finance_allowlist),
             usageStatsAvailable = true,
         ),
-        installedProvider = {
+        installedProvider = { home ->
             val usage = if (PrivilegeStatus.snapshot(context).usageStatsGranted) {
                 usageByPackage(context)
             } else {
                 emptyMap()
             }
-            AppCatalog.load(context.packageManager, usage)
+            AppCatalog.load(context.packageManager, usage, home)
         },
         snapshotProvider = { reader.snapshot() },
         factsProvider = { PrivilegeStatus.readFacts(context) },

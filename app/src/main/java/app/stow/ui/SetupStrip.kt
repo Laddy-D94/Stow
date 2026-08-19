@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.stow.R
+import rikka.shizuku.Shizuku
 
 @Composable
 fun SetupStrip(
@@ -21,6 +22,7 @@ fun SetupStrip(
     shizukuReady: Boolean,
     applyTarget: Boolean,
     usageStatsGranted: Boolean,
+    shizukuBinderAlive: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -39,6 +41,14 @@ fun SetupStrip(
                 if (shizukuReady) R.string.shizuku_ready else R.string.shizuku_not_ready,
             ),
             style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.clickable {
+                if (shizukuBinderAlive && !shizukuReady) {
+                    try {
+                        Shizuku.requestPermission(SHIZUKU_REQUEST_CODE)
+                    } catch (_: Throwable) {
+                    }
+                }
+            },
         )
         Text(
             text = stringResource(
@@ -57,3 +67,5 @@ fun SetupStrip(
         )
     }
 }
+
+private const val SHIZUKU_REQUEST_CODE = 0

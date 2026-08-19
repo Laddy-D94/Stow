@@ -45,7 +45,7 @@ fun EditorScreen(
     onSave: () -> Unit,
 ) {
     val editor = state.editor ?: return
-    val plannedPackages = state.plans.flatMap { plan -> plan.apps.map { it.packageName } }.toSet()
+    val plannedPackages = AppQuery.plannedPackages(state.plans, excludePlanId = editor.id)
     val visible = AppQuery.filter(state.catalog, state.query, state.filter, plannedPackages)
 
     Column(

@@ -11,7 +11,11 @@ data class PreparedPlan(
     val appsToAdd: List<ComponentRef>,
     val action: ReviewAction,
     val existingCount: Int,
-)
+    val existingPackages: Set<String> = emptySet(),
+) {
+    fun verifyPackages(): Set<String> =
+        appsToAdd.map { it.packageName }.toSet() + existingPackages
+}
 
 data class ReviewModel(
     val items: List<PreparedPlan>,
@@ -46,9 +50,11 @@ object ReviewPrep {
                 appsToAdd = remaining,
                 action = ReviewAction.CREATE,
                 existingCount = 0,
+                existingPackages = emptySet(),
             )
         }
         val existing = snapshot.folderNamed(plan.name)
+        val existingPackages = existing?.packages ?: emptySet()
         val decision = MergeMath.decide(plan.copy(apps = remaining), existing?.packages)
         val (action, appsToAdd) = when (decision) {
             is MergeDecision.Create -> ReviewAction.CREATE to decision.apps
@@ -59,7 +65,8 @@ object ReviewPrep {
             plan = plan,
             appsToAdd = appsToAdd,
             action = action,
-            existingCount = existing?.packages?.size ?: 0,
+            existingCount = existingPackages.size,
+            existingPackages = existingPackages,
         )
     }
 }

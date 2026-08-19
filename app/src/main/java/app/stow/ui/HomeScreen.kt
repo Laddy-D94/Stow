@@ -58,6 +58,7 @@ fun HomeScreen(
                     shizukuReady = state.privileges.shizukuReady,
                     applyTarget = state.applyTarget,
                     usageStatsGranted = state.privileges.usageStatsGranted,
+                    shizukuBinderAlive = state.privileges.shizukuBinderAlive,
                 )
             }
             item {

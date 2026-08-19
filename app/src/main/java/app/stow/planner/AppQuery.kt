@@ -1,6 +1,7 @@
 package app.stow.planner
 
 import app.stow.model.ComponentRef
+import app.stow.model.FolderPlan
 import app.stow.model.LaunchableApp
 
 enum class AppFilter { ALL, NOT_IN_ANY_PLAN, ON_HOME, NOT_ON_HOME }
@@ -38,4 +39,11 @@ object AppQuery {
         val matches = this.filter(apps, query, filter, plannedPackages).map { it.component }
         return currentSelection + matches
     }
+
+    fun plannedPackages(plans: List<FolderPlan>, excludePlanId: String? = null): Set<String> =
+        plans.asSequence()
+            .filter { excludePlanId == null || it.id != excludePlanId }
+            .flatMap { it.apps.asSequence() }
+            .map { it.packageName }
+            .toSet()
 }

@@ -29,6 +29,7 @@ class ApplyQueueTest {
         assertFalse(result.cancelled)
         assertTrue(driver.folderCreatorCalls.isEmpty())
         assertTrue(driver.gestureFallbackCalls.isEmpty())
+        assertTrue(driver.mergeIntoCalls.isEmpty())
         assertTrue(driver.verifyCalls.isEmpty())
     }
 
@@ -43,6 +44,7 @@ class ApplyQueueTest {
         assertFalse(result.cancelled)
         assertTrue(driver.folderCreatorCalls.isEmpty())
         assertTrue(driver.gestureFallbackCalls.isEmpty())
+        assertTrue(driver.mergeIntoCalls.isEmpty())
         assertTrue(driver.verifyCalls.isEmpty())
     }
 
@@ -64,7 +66,33 @@ class ApplyQueueTest {
         val item = prepared("Finance", ReviewAction.MERGE, appsToAdd = listOf(cash))
         val result = runQueue(items = listOf(item), driver = driver)
         assertEquals(listOf(PlanOutcome.Merged("Finance", 1, "plan-Finance")), result.outcomes)
-        assertEquals(1, driver.folderCreatorCalls.size)
+        assertEquals(listOf("Finance" to listOf(cash)), driver.mergeIntoCalls)
+        assertTrue(driver.folderCreatorCalls.isEmpty())
+        assertTrue(driver.gestureFallbackCalls.isEmpty())
+    }
+
+    @Test
+    fun mergeFailsOnce_retrySucceeds_doesNotCreate() {
+        val driver = FakeApplyDriver(failFirstNMerges = 1)
+        val item = prepared("Finance", ReviewAction.MERGE, appsToAdd = listOf(cash))
+        val result = runQueue(items = listOf(item), driver = driver)
+        assertEquals(listOf(PlanOutcome.Merged("Finance", 1, "plan-Finance")), result.outcomes)
+        assertEquals(2, driver.mergeIntoCalls.size)
+        assertTrue(driver.folderCreatorCalls.isEmpty())
+        assertTrue(driver.gestureFallbackCalls.isEmpty())
+    }
+
+    @Test
+    fun mergeFailsTwice_isFailed_doesNotCreate() {
+        val driver = FakeApplyDriver(failFirstNMerges = 2)
+        val item = prepared("Finance", ReviewAction.MERGE, appsToAdd = listOf(cash))
+        val result = runQueue(items = listOf(item), driver = driver)
+        assertEquals(
+            listOf(PlanOutcome.Failed("Finance", "native apply failed", "plan-Finance")),
+            result.outcomes,
+        )
+        assertEquals(2, driver.mergeIntoCalls.size)
+        assertTrue(driver.folderCreatorCalls.isEmpty())
         assertTrue(driver.gestureFallbackCalls.isEmpty())
     }
 
@@ -128,6 +156,7 @@ class ApplyQueueTest {
         assertTrue(result.cancelled)
         assertTrue(driver.folderCreatorCalls.isEmpty())
         assertTrue(driver.gestureFallbackCalls.isEmpty())
+        assertTrue(driver.mergeIntoCalls.isEmpty())
     }
 
     @Test
@@ -142,6 +171,26 @@ class ApplyQueueTest {
         val result = runQueue(items = listOf(item), driver = driver, verifyEnabled = true)
         assertEquals(listOf(PlanOutcome.Failed("Finance", "verify failed", "plan-Finance")), result.outcomes)
         assertEquals(1, driver.folderCreatorCalls.size)
+        assertEquals(
+            listOf("Finance" to setOf("com.paypal.android")),
+            driver.verifyCalls,
+        )
+    }
+
+    @Test
+    fun verify_mergeUnionsAppsToAddWithExistingPackages() {
+        val driver = FakeApplyDriver(verifySucceeds = false)
+        val item = prepared(
+            name = "Finance",
+            action = ReviewAction.MERGE,
+            appsToAdd = listOf(cash),
+            apps = listOf(paypal, cash),
+            existingPackages = setOf("com.paypal.android"),
+        )
+        val result = runQueue(items = listOf(item), driver = driver, verifyEnabled = true)
+        assertEquals(listOf(PlanOutcome.Failed("Finance", "verify failed", "plan-Finance")), result.outcomes)
+        assertTrue(driver.folderCreatorCalls.isEmpty())
+        assertEquals(1, driver.mergeIntoCalls.size)
         assertEquals(
             listOf("Finance" to setOf("com.paypal.android", "com.squareup.cash")),
             driver.verifyCalls,
@@ -184,21 +233,25 @@ class ApplyQueueTest {
         appsToAdd: List<ComponentRef> = listOf(paypal),
         apps: List<ComponentRef> = appsToAdd,
         existingCount: Int = 0,
+        existingPackages: Set<String> = emptySet(),
         id: String = "plan-$name",
     ) = PreparedPlan(
         plan = FolderPlan(id = id, name = name, apps = apps),
         appsToAdd = appsToAdd,
         action = action,
         existingCount = existingCount,
+        existingPackages = existingPackages,
     )
 
     private class FakeApplyDriver(
         private val failFirstNCreators: Int = 0,
+        private val failFirstNMerges: Int = 0,
         private val gestureSucceeds: Boolean = true,
         private val verifySucceeds: Boolean = true,
     ) : ApplyDriver {
         val folderCreatorCalls = mutableListOf<Pair<String, List<ComponentRef>>>()
         val gestureFallbackCalls = mutableListOf<Pair<String, List<ComponentRef>>>()
+        val mergeIntoCalls = mutableListOf<Pair<String, List<ComponentRef>>>()
         val verifyCalls = mutableListOf<Pair<String, Set<String>>>()
 
         override suspend fun folderCreator(planName: String, apps: List<ComponentRef>): Boolean {
@@ -209,6 +262,11 @@ class ApplyQueueTest {
         override suspend fun gestureFallback(planName: String, apps: List<ComponentRef>): Boolean {
             gestureFallbackCalls += planName to apps
             return gestureSucceeds
+        }
+
+        override suspend fun mergeInto(planName: String, apps: List<ComponentRef>): Boolean {
+            mergeIntoCalls += planName to apps
+            return mergeIntoCalls.size > failFirstNMerges
         }
 
         override suspend fun verify(planName: String, packages: Set<String>): Boolean {

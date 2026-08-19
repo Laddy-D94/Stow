@@ -1,6 +1,7 @@
 package app.stow
 
 import app.stow.model.ComponentRef
+import app.stow.model.FolderPlan
 import app.stow.model.LaunchableApp
 import app.stow.planner.AppFilter
 import app.stow.planner.AppQuery
@@ -46,6 +47,20 @@ class AppQueryTest {
         )
         assertEquals(setOf(gmail.component, games.component), selected)
         assertFalse(maps.component in selected)
+    }
+
+    @Test
+    fun plannedPackages_excludesEditorPlan() {
+        val editor = FolderPlan(id = "edit", name = "Edit", apps = listOf(gmail.component))
+        val other = FolderPlan(id = "other", name = "Other", apps = listOf(games.component))
+        assertEquals(
+            setOf("com.games"),
+            AppQuery.plannedPackages(listOf(editor, other), excludePlanId = "edit"),
+        )
+        assertEquals(
+            setOf("com.gmail", "com.games"),
+            AppQuery.plannedPackages(listOf(editor, other)),
+        )
     }
 
     @Test

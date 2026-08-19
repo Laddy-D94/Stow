@@ -40,6 +40,7 @@ class ReviewPrepTest {
         val item = model.items.single()
         assertEquals(ReviewAction.CREATE, item.action)
         assertEquals(listOf(paypal), item.appsToAdd)
+        assertEquals(setOf("com.paypal.android"), item.verifyPackages())
         assertFalse(model.verified)
     }
 
@@ -81,6 +82,11 @@ class ReviewPrepTest {
         assertEquals(ReviewAction.MERGE, item.action)
         assertEquals(listOf(cash), item.appsToAdd)
         assertEquals(2, item.existingCount)
+        assertEquals(setOf("com.citi.citimobile", "com.paypal.android"), item.existingPackages)
+        assertEquals(
+            setOf("com.citi.citimobile", "com.paypal.android", "com.squareup.cash"),
+            item.verifyPackages(),
+        )
         assertTrue(model.verified)
     }
 

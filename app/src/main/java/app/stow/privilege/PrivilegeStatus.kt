@@ -8,7 +8,7 @@ import android.os.Build
 import android.os.Process
 import android.provider.Settings
 import app.stow.planner.DeviceFacts
-import app.stow.workspace.ShizukuWorkspaceReader
+import rikka.shizuku.Shizuku
 
 object PrivilegeStatus {
     private const val APPLY_SERVICE = "app.stow/.a11y.StowApplyService"
@@ -21,10 +21,21 @@ object PrivilegeStatus {
         ).orEmpty()
         val accessibilityEnabled =
             APPLY_SERVICE in enabled || APPLY_SERVICE_FLAT in enabled
+        val binderAlive = try {
+            Shizuku.pingBinder()
+        } catch (_: Throwable) {
+            false
+        }
+        val shizukuReady = try {
+            binderAlive && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        } catch (_: Throwable) {
+            false
+        }
         return PrivilegeSnapshot(
             accessibilityEnabled = accessibilityEnabled,
-            shizukuReady = ShizukuWorkspaceReader().isReady(),
+            shizukuReady = shizukuReady,
             usageStatsGranted = usageStatsAllowed(context),
+            shizukuBinderAlive = binderAlive,
         )
     }
 
