@@ -186,8 +186,7 @@ class AccessibilityFolderApplier(
             searchDrawer(svc, label)
             val again = nodesOf(svc)?.let { findIcon(it, label) } ?: return false
             val fromAgain = center(again) ?: return false
-            if (!canGesture(svc)) return false
-            parked = drag(svc, fromAgain, drawerDropSpot(svc), DROP_MS)
+            parked = dragFromDrawer(svc, fromAgain)
             Log.i(TAG, "parkFromDrawer: drag fallback for $label -> $parked")
         }
         if (!parked) return false
@@ -381,12 +380,52 @@ class AccessibilityFolderApplier(
 
     private fun drawerDropSpot(svc: AccessibilityService): Pair<Float, Float> {
         val dm = svc.resources.displayMetrics
-        val xs = listOf(0.22f, 0.40f, 0.58f, 0.75f)
-        val x = dm.widthPixels * xs[parkIndex % xs.size]
+        val spots = listOf(
+            0.13f to 0.43f,
+            0.13f to 0.58f,
+            0.32f to 0.58f,
+            0.50f to 0.43f,
+        )
+        val (nx, ny) = spots[parkIndex % spots.size]
         parkIndex++
-        // All Apps sheet covers most of the display; the workspace peek is the
-        // thin strip above the handle (y≈50–120 on mustang landscape).
-        return x to dm.heightPixels * 0.08f
+        return dm.widthPixels * nx to dm.heightPixels * ny
+    }
+
+    /**
+     * Pixel All Apps treats a still long-press as the shortcut menu, not a
+     * workspace drag. Touch down briefly, drag above the sheet so it
+     * collapses, then drop on a workspace cell.
+     */
+    private suspend fun dragFromDrawer(
+        svc: AccessibilityService,
+        from: Pair<Float, Float>,
+    ): Boolean {
+        if (!canGesture(svc)) return false
+        val dest = drawerDropSpot(svc)
+        val peekY = svc.resources.displayMetrics.heightPixels * 0.03f
+        val pickupPath = Path().apply { moveTo(from.first, from.second) }
+        val pickup = GestureDescription.StrokeDescription(pickupPath, 0, 80L, true)
+        if (!dispatch(svc, pickup)) return false
+        if (!canGesture(svc)) return false
+        val risePath = Path().apply {
+            moveTo(from.first, from.second)
+            lineTo(from.first, peekY)
+        }
+        val rise = pickup.continueStroke(risePath, 0, 550L, true)
+        if (!dispatch(svc, rise)) return false
+        if (!canGesture(svc)) return false
+        val placePath = Path().apply {
+            moveTo(from.first, peekY)
+            lineTo(dest.first, dest.second)
+        }
+        val place = rise.continueStroke(placePath, 0, 400L, true)
+        if (!dispatch(svc, place)) return false
+        if (!canGesture(svc)) return false
+        val dropPath = Path().apply { moveTo(dest.first, dest.second) }
+        val drop = place.continueStroke(dropPath, 0, DROP_MS, false)
+        val ok = dispatch(svc, drop)
+        Log.i(TAG, "dragFromDrawer: from=$from peekY=$peekY dest=$dest -> $ok")
+        return ok
     }
 
     private suspend fun drag(
