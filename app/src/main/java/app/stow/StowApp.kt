@@ -1,6 +1,7 @@
 package app.stow
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -35,6 +36,9 @@ fun StowApp() {
         },
     )
     val state by vm.ui.collectAsState()
+    BackHandler(enabled = state.screen != Screen.Home) {
+        vm.goHome()
+    }
     StowTheme {
         when (state.screen) {
             Screen.Home -> HomeScreen(
