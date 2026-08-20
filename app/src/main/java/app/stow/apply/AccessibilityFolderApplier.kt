@@ -55,6 +55,7 @@ class AccessibilityFolderApplier(
             if (!screenOn(svc)) return@withContext false
             parkIndex = 0
             Log.i(TAG, "gestureFallback: start $planName apps=${apps.size}")
+            dismissShade(svc)
             if (!ensureWorkspace(svc)) {
                 Log.i(TAG, "gestureFallback: workspace not ready")
                 return@withContext false
@@ -198,6 +199,7 @@ class AccessibilityFolderApplier(
 
     private suspend fun parkFromDrawer(svc: AccessibilityService, app: ComponentRef): Boolean {
         val label = labelOf(app)
+        dismissShade(svc)
         if (!ensureWorkspace(svc)) return false
         if (awaitIconOnWorkspace(svc, label, ALREADY_ON_HOME_POLLS)) {
             Log.i(TAG, "parkFromDrawer: $label already on workspace")
@@ -290,9 +292,14 @@ class AccessibilityFolderApplier(
         label: String,
     ): Boolean {
         val from = center(icon) ?: return false
+        dismissShade(svc)
         val opened = longPress(svc, from) || longClickNode(icon)
         Log.i(TAG, "parkFromDrawer: long-press $label from=$from -> $opened pkg=${svc.rootInActiveWindow?.packageName}")
         if (!opened) return false
+        if (systemUiFocused(svc)) {
+            dismissShade(svc)
+            return false
+        }
         val addHome = awaitAddToHome(svc)
         if (addHome == null) {
             logVisibleMenu(svc, label)
