@@ -117,6 +117,18 @@ object NodeMatch {
     }
 
     /**
+     * Y for the dimmed workspace above an open Pixel folder sheet.
+     * [nameFieldTop] is the folder title field; tapping Back cancels rename.
+     * Stay below the status/At a Glance band and above the sheet.
+     */
+    fun scrimTapY(nameFieldTop: Int, screenHeight: Int, minY: Int = 220): Int {
+        if (screenHeight <= 0) return minY
+        val preferred = nameFieldTop - 120
+        val maxY = (screenHeight * 0.38f).toInt().coerceAtLeast(minY)
+        return preferred.coerceIn(minY, maxY)
+    }
+
+    /**
      * Pixel: "Add to folder: StowTest".
      * Rejects unnamed "Add to folder with Chrome".
      */

@@ -178,6 +178,20 @@ class NodeMatchTest {
     }
 
     @Test
+    fun scrimTapY_sitsAboveLowerSheet() {
+        // Pixel 10 Pro XL: folder name field sits in the lower half.
+        assertTrue(NodeMatch.scrimTapY(nameFieldTop = 1800, screenHeight = 2992) in 220..1137)
+        assertTrue(NodeMatch.scrimTapY(nameFieldTop = 1800, screenHeight = 2992) < 1800)
+    }
+
+    @Test
+    fun scrimTapY_clearsStatusBand() {
+        val y = NodeMatch.scrimTapY(nameFieldTop = 400, screenHeight = 2992)
+        assertTrue(y >= 220)
+        assertTrue(y <= 400)
+    }
+
+    @Test
     fun moveItem_isMoveItem() {
         assertTrue(NodeMatch.isMoveItem("Move item"))
         assertTrue(NodeMatch.isMoveItem("Move Item"))

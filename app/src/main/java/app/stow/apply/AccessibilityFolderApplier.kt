@@ -397,7 +397,8 @@ class AccessibilityFolderApplier(
         val nameField = nodes.firstOrNull(::isNameFieldNode) ?: return false
         val named = setText(nameField, planName)
         if (!named) Log.i(TAG, "openAndNameFolder: SET_TEXT failed for $planName")
-        return named
+        if (!named) return false
+        return commitFolderRename(svc, planName, nameField)
     }
 
     private suspend fun nameCreatedFolder(
@@ -431,14 +432,52 @@ class AccessibilityFolderApplier(
         val named = setText(nameField, planName)
         Log.i(TAG, "nameCreatedFolder: SET_TEXT $planName -> $named")
         if (!named) return false
-        // BACK cancels the Pixel rename. Tap the scrim above the first icon row.
+        return commitFolderRename(svc, planName, nameField)
+    }
+
+    /**
+     * Pixel commits folder rename by tapping the dimmed workspace, not Back
+     * (Back restores the auto-title, usually "Tools"). HOME too early also
+     * leaves the closed icon unlabeled.
+     */
+    private suspend fun commitFolderRename(
+        svc: AccessibilityService,
+        planName: String,
+        nameField: AccessibilityNodeInfo,
+    ): Boolean {
+        dismissShade(svc)
         val dm = svc.resources.displayMetrics
-        tap(svc, dm.widthPixels / 2f, 240f)
+        val field = Rect()
+        nameField.getBoundsInScreen(field)
+        val xs = listOf(dm.widthPixels / 2f, dm.widthPixels * 0.20f, dm.widthPixels * 0.80f)
+        val ys = listOf(
+            NodeMatch.scrimTapY(field.top, dm.heightPixels).toFloat(),
+            NodeMatch.scrimTapY(field.top - 80, dm.heightPixels).toFloat(),
+            (dm.heightPixels * 0.22f),
+        ).distinct()
+        Log.i(TAG, "commitFolderRename: field=$field ys=$ys")
+        for (y in ys) {
+            for (x in xs.take(1)) {
+                tap(svc, x, y)
+                delay(FOLDER_SETTLE_MS)
+                if (folderClosedAndNamed(svc, planName)) return true
+            }
+        }
+        // Second pass: IME may have eaten the first tap.
+        tap(svc, dm.widthPixels / 2f, ys.first())
         delay(FOLDER_SETTLE_MS)
-        if (folderNamed(svc, planName)) return true
+        if (folderClosedAndNamed(svc, planName)) return true
         svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
         delay(SETTLE_MS)
-        return folderNamed(svc, planName) || folderVisible(svc, planName)
+        val ok = folderClosedAndNamed(svc, planName)
+        Log.i(TAG, "commitFolderRename: after HOME named=$ok")
+        return ok
+    }
+
+    private fun folderClosedAndNamed(svc: AccessibilityService, planName: String): Boolean {
+        val nodes = workspaceNodes(svc)
+        if (nodes.any(::isNameFieldNode)) return false
+        return nodes.any { NodeMatch.isNamedFolder(nodeDesc(it), planName) }
     }
 
     private suspend fun addRemaining(
