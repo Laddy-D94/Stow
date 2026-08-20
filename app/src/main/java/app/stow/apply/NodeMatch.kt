@@ -28,6 +28,21 @@ object NodeMatch {
         return blob.contains("Add to home", ignoreCase = true)
     }
 
+    fun isDeepShortcutPin(resourceId: String?): Boolean {
+        val id = resourceId ?: return false
+        return id.endsWith(":id/deep_shortcut_add_button")
+    }
+
+    fun isPopupContainer(resourceId: String?): Boolean {
+        val id = resourceId ?: return false
+        return id.endsWith(":id/popup_container")
+    }
+
+    fun isSystemShortcut(resourceId: String?): Boolean {
+        val id = resourceId ?: return false
+        return id.endsWith(":id/system_shortcut")
+    }
+
     fun isGenericFolder(text: String?, desc: String?): Boolean {
         val blob = listOf(text, desc).mapNotNull { it }.joinToString(" ")
         return blob.contains("Folder", ignoreCase = true)
@@ -36,6 +51,30 @@ object NodeMatch {
     fun isWorkspaceContainer(resourceId: String?): Boolean {
         val id = resourceId ?: return false
         return id.endsWith(":id/workspace") || id.endsWith(":id/hotseat")
+    }
+
+    /** Pixel folder content-desc looks like "Folder: StowTest, 2 items". */
+    fun isNamedFolder(desc: String?, name: String): Boolean {
+        if (desc.isNullOrBlank() || name.isBlank()) return false
+        val prefix = "Folder: $name"
+        return desc.equals(prefix, ignoreCase = true) ||
+            desc.startsWith("$prefix,", ignoreCase = true)
+    }
+
+    /**
+     * True only for a home icon under workspace/hotseat. All Apps
+     * (`apps_list_view` etc.) wins if both appear in the ancestor chain.
+     */
+    fun isParkedOnWorkspace(
+        ancestorIds: List<String?>,
+        allAppsClosed: Boolean = false,
+    ): Boolean {
+        val ids = ancestorIds.mapNotNull { it }
+        if (ids.any(::isAllAppsContainer)) return false
+        if (ids.any(::isWorkspaceContainer)) return true
+        // Pixel 17 a11y nodes often omit view IDs. After All Apps
+        // closes, a visible named icon is on workspace/hotseat.
+        return allAppsClosed
     }
 
     fun isAllAppsContainer(resourceId: String?): Boolean {

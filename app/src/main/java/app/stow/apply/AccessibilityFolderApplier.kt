@@ -54,14 +54,47 @@ class AccessibilityFolderApplier(
             val svc = service() ?: return@withContext false
             if (!screenOn(svc)) return@withContext false
             parkIndex = 0
-            if (!ensureWorkspace(svc)) return@withContext false
+            Log.i(TAG, "gestureFallback: start $planName apps=${apps.size}")
+            if (!ensureWorkspace(svc)) {
+                Log.i(TAG, "gestureFallback: workspace not ready")
+                return@withContext false
+            }
             if (apps.isEmpty()) return@withContext false
-            val pair = ensureTwoWorkspaceIcons(svc, apps) ?: return@withContext false
-            if (!canGesture(svc)) return@withContext false
+            val pair = ensureTwoWorkspaceIcons(svc, apps)
+            if (pair == null) {
+                Log.i(TAG, "gestureFallback: missing workspace icons")
+                return@withContext false
+            }
+            if (!canGesture(svc)) {
+                Log.i(TAG, "gestureFallback: cannot gesture")
+                return@withContext false
+            }
             val from = center(pair.first) ?: return@withContext false
             val to = center(pair.second) ?: return@withContext false
-            if (!drag(svc, from, to, MustangProfile.hoverDwellMs)) return@withContext false
+            repeat(6) {
+                if (launcherFocused(svc)) return@repeat
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                delay(200L)
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                delay(250L)
+            }
+            Log.i(TAG, "gestureFallback: drag $from -> $to focused=${focusedPackage(svc)}")
+            if (!drag(svc, from, to, MustangProfile.hoverDwellMs)) {
+                Log.i(TAG, "gestureFallback: drag failed, retry")
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                delay(250L)
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                delay(400L)
+                if (!drag(svc, from, to, MustangProfile.hoverDwellMs)) {
+                    Log.i(TAG, "gestureFallback: drag failed")
+                    return@withContext false
+                }
+            }
             delay(SETTLE_MS)
+            if (!launcherFocused(svc)) {
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                delay(SETTLE_MS)
+            }
             if (!folderVisible(svc, planName) && !openAndNameFolder(svc, planName, to)) {
                 if (!ensureWorkspace(svc)) return@withContext false
                 val retry = ensureTwoWorkspaceIcons(svc, apps) ?: return@withContext false
@@ -104,8 +137,8 @@ class AccessibilityFolderApplier(
                 val folder = snap.folderNamed(planName) ?: return@withContext false
                 return@withContext packages.all { it in folder.packages }
             }
-            val root = service()?.rootInActiveWindow ?: return@withContext false
-            collect(root).any { isFolderNode(it, planName) }
+            val svc = service() ?: return@withContext false
+            workspaceNodes(svc).any { isFolderNode(it, planName) }
         }
 
     private suspend fun ensureLauncherFront(svc: AccessibilityService): Boolean {
@@ -113,7 +146,12 @@ class AccessibilityFolderApplier(
         svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
         repeat(LAUNCHER_WAIT_POLLS) {
             delay(LAUNCHER_POLL_MS)
-            if (launcherInFront(svc) && screenOn(svc)) return true
+            if (launcherFocused(svc) && screenOn(svc)) return true
+            if (systemUiFocused(svc)) {
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                delay(LAUNCHER_POLL_MS)
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            }
         }
         return launcherInFront(svc) && screenOn(svc)
     }
@@ -147,25 +185,35 @@ class AccessibilityFolderApplier(
         }
         repeat(3) {
             if (!ensureWorkspace(svc)) return null
-            val tree = nodesOf(svc) ?: return null
-            val a = findWorkspaceIcon(tree, labelA)
-            val b = findWorkspaceIcon(tree, labelB, excluding = a)
+            val tree = workspaceInfos(svc)
+            val a = findWorkspaceIcon(tree, labelA, allAppsClosed = true)
+            val b = findWorkspaceIcon(tree, labelB, excluding = a, allAppsClosed = true)
             if (a != null && b != null) return a to b
             if (!parkFromDrawer(svc, missingApp(a != null))) return null
         }
         if (!ensureWorkspace(svc)) return null
-        val tree = nodesOf(svc) ?: return null
-        val a = findWorkspaceIcon(tree, labelA) ?: return null
-        val b = findWorkspaceIcon(tree, labelB, excluding = a) ?: return null
+        val tree = workspaceInfos(svc)
+        val a = findWorkspaceIcon(tree, labelA, allAppsClosed = true) ?: return null
+        val b = findWorkspaceIcon(tree, labelB, excluding = a, allAppsClosed = true) ?: return null
         return a to b
     }
 
     private suspend fun parkFromDrawer(svc: AccessibilityService, app: ComponentRef): Boolean {
-        if (!openAppDrawer(svc)) return false
         val label = labelOf(app)
-        searchDrawer(svc, label)
-        val tree = nodesOf(svc) ?: return false
-        val icon = findIcon(tree, label) ?: run {
+        if (!ensureWorkspace(svc)) return false
+        if (awaitIconOnWorkspace(svc, label, ALREADY_ON_HOME_POLLS)) {
+            Log.i(TAG, "parkFromDrawer: $label already on workspace")
+            return true
+        }
+        if (!openAppDrawer(svc)) return false
+        var tree = nodesOf(svc) ?: return false
+        var icon = findIcon(tree, label)
+        if (icon == null) {
+            searchDrawer(svc, label)
+            tree = nodesOf(svc) ?: return false
+            icon = findIcon(tree, label)
+        }
+        if (icon == null) {
             Log.i(TAG, "parkFromDrawer: $label not in All Apps")
             return false
         }
@@ -173,28 +221,97 @@ class AccessibilityFolderApplier(
         var parked = performAddToWorkspace(icon)
         if (parked) {
             Log.i(TAG, "parkFromDrawer: a11y Add to home for $label")
-        } else if (longClickNode(icon)) {
-            delay(SETTLE_MS)
-            val addHome = nodesOf(svc)?.firstOrNull(::isAddToHomeNode)
-            if (addHome != null) {
-                parked = click(addHome)
-                Log.i(TAG, "parkFromDrawer: Add to home click for $label -> $parked")
-            }
+        } else {
+            parked = addToHomeViaShortcutMenu(svc, icon, label)
         }
         if (!parked) {
-            if (!openAppDrawer(svc)) return false
-            searchDrawer(svc, label)
-            val again = nodesOf(svc)?.let { findIcon(it, label) } ?: return false
-            val fromAgain = center(again) ?: return false
-            parked = dragFromDrawer(svc, fromAgain)
-            Log.i(TAG, "parkFromDrawer: drag fallback for $label -> $parked")
+            Log.i(TAG, "parkFromDrawer: menu add failed for $label")
+            return false
         }
-        if (!parked) return false
         delay(PARK_SETTLE_MS)
-        if (!ensureWorkspace(svc)) return false
-        val onHome = iconOnWorkspace(svc, label)
-        if (!onHome) Log.i(TAG, "parkFromDrawer: $label not on workspace after park")
+        // All Apps stays up after Add to home; shade can also steal focus.
+        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+        delay(200L)
+        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+        val ready = withTimeoutOrNull(8_000L) { awaitHomeWithoutAllApps(svc) }
+        if (ready != true) {
+            Log.i(TAG, "parkFromDrawer: home not ready after add $label")
+            return false
+        }
+        delay(WORKSPACE_SETTLE_MS)
+        val onHome = awaitIconOnWorkspace(svc, label, WORKSPACE_POLLS)
+        if (!onHome) logWorkspaceMiss(svc, label)
         return onHome
+    }
+
+    private suspend fun awaitHomeWithoutAllApps(svc: AccessibilityService): Boolean {
+        repeat(HOME_POLLS) {
+            delay(HOME_POLL_MS)
+            if (launcherInFront(svc) && !drawerOpen(svc)) return true
+            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            if (!launcherInFront(svc)) {
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            }
+        }
+        return ensureWorkspace(svc)
+    }
+
+    private suspend fun awaitIconOnWorkspace(
+        svc: AccessibilityService,
+        label: String,
+        polls: Int,
+    ): Boolean {
+        repeat(polls) {
+            if (iconOnWorkspace(svc, label)) return true
+            delay(WORKSPACE_POLL_MS)
+        }
+        return iconOnWorkspace(svc, label)
+    }
+
+    private fun logWorkspaceMiss(svc: AccessibilityService, label: String) {
+        val named = workspaceInfos(svc).filter { nodeText(it.node) == label || nodeDesc(it.node) == label }
+        val details = named.map { info ->
+            val r = Rect()
+            info.node.getBoundsInScreen(r)
+            "bounds=$r ids=${info.ancestorIds}"
+        }
+        Log.i(
+            TAG,
+            "parkFromDrawer: $label not on workspace after park drawer=${drawerOpen(svc)} named=$details",
+        )
+    }
+
+    /**
+     * Pixel 17 All Apps is fullscreen. A still ~500ms press opens the shortcut
+     * menu; "Add to home screen" is a menu row, not an action on the icon.
+     */
+    private suspend fun addToHomeViaShortcutMenu(
+        svc: AccessibilityService,
+        icon: AccessibilityNodeInfo,
+        label: String,
+    ): Boolean {
+        val from = center(icon) ?: return false
+        val opened = longPress(svc, from) || longClickNode(icon)
+        Log.i(TAG, "parkFromDrawer: long-press $label from=$from -> $opened pkg=${svc.rootInActiveWindow?.packageName}")
+        if (!opened) return false
+        val addHome = awaitAddToHome(svc)
+        if (addHome == null) {
+            logVisibleMenu(svc, label)
+            return false
+        }
+        val clicked = click(addHome)
+        Log.i(TAG, "parkFromDrawer: Add to home click for $label -> $clicked")
+        return clicked
+    }
+
+    private suspend fun awaitAddToHome(svc: AccessibilityService): AccessibilityNodeInfo? {
+        repeat(MENU_POLLS) {
+            delay(MENU_POLL_MS)
+            val item = findAddToHomeMenuItem(nodesOfAllWindows(svc))
+            if (item != null) return item
+        }
+        return null
     }
 
     private suspend fun openAppDrawer(svc: AccessibilityService): Boolean {
@@ -239,15 +356,15 @@ class AccessibilityFolderApplier(
         planName: String,
         app: ComponentRef,
     ): Boolean {
-        var tree = nodesOf(svc) ?: return false
-        var folder = findFolder(tree, planName) ?: return false
-        var icon = findWorkspaceIcon(tree, labelOf(app), excluding = folder)
+        var infos = workspaceInfos(svc)
+        var folder = findFolder(infos.map { it.node }, planName) ?: return false
+        var icon = findWorkspaceIcon(infos, labelOf(app), excluding = folder, allAppsClosed = true)
         if (icon == null) {
             if (!parkFromDrawer(svc, app)) return false
             if (!ensureWorkspace(svc)) return false
-            tree = nodesOf(svc) ?: return false
-            folder = findFolder(tree, planName) ?: return false
-            icon = findWorkspaceIcon(tree, labelOf(app), excluding = folder) ?: return false
+            infos = workspaceInfos(svc)
+            folder = findFolder(infos.map { it.node }, planName) ?: return false
+            icon = findWorkspaceIcon(infos, labelOf(app), excluding = folder, allAppsClosed = true) ?: return false
         }
         val dest = center(folder) ?: return false
         val from = center(icon) ?: return false
@@ -261,20 +378,20 @@ class AccessibilityFolderApplier(
         planName: String,
         drop: Pair<Float, Float>,
     ): Boolean {
-        var nodes = nodesOf(svc) ?: return false
+        var nodes = workspaceNodes(svc)
         if (nodes.none(::isNameFieldNode)) {
-            val folder = findFolder(nodes, planName)
-            if (folder != null) {
-                if (!click(folder)) return false
-            } else if (!tap(svc, drop.first, drop.second)) {
+            val folder = findFolder(nodes, planName) ?: findFolderNear(nodes, drop)
+            if (folder == null) {
+                Log.i(TAG, "openAndNameFolder: no folder near drop=$drop")
                 return false
             }
+            if (!click(folder)) return false
             delay(SETTLE_MS)
             if (!canGesture(svc)) return false
             nodes = nodesOf(svc) ?: return false
         }
         if (nodes.none(::isNameFieldNode)) {
-            val title = nodes.firstOrNull(::isGenericFolderNode) ?: nodes.firstOrNull(::isNameFieldNode)
+            val title = findFolder(nodes, planName) ?: findFolderNear(nodes, drop)
             if (title != null && !isNameFieldNode(title)) click(title)
             delay(SETTLE_MS)
             nodes = nodesOf(svc) ?: return false
@@ -318,23 +435,25 @@ class AccessibilityFolderApplier(
         apps: List<ComponentRef>,
     ): Boolean {
         if (!ensureWorkspace(svc)) return false
+        if (findFolder(workspaceNodes(svc), planName) == null) return false
         for (app in apps) {
-            val tree = nodesOf(svc) ?: return false
-            val folder = findFolder(tree, planName) ?: return false
-            val dest = center(folder) ?: return false
-            val parked = findWorkspaceIcon(tree, labelOf(app), excluding = folder) ?: continue
-            val from = center(parked) ?: return false
-            if (!drag(svc, from, dest, MustangProfile.hoverDwellMs)) return false
-            delay(SETTLE_MS)
-            if (!canGesture(svc)) return false
-            val after = nodesOf(svc) ?: return false
-            val folderAfter = findFolder(after, planName) ?: return false
-            if (findWorkspaceIcon(after, labelOf(app), excluding = folderAfter) != null) {
-                Log.i(TAG, "sweepParkedIcons: leftover ${labelOf(app)} still on workspace")
-                return false
+            repeat(6) {
+                val infos = workspaceInfos(svc)
+                val folder = findFolder(infos.map { it.node }, planName) ?: return false
+                val dest = center(folder) ?: return false
+                val parked = findWorkspaceIcon(
+                    infos,
+                    labelOf(app),
+                    excluding = folder,
+                    allAppsClosed = true,
+                ) ?: return@repeat
+                val from = center(parked) ?: return false
+                if (!drag(svc, from, dest, MustangProfile.hoverDwellMs)) return false
+                delay(SETTLE_MS)
+                if (!canGesture(svc)) return false
             }
         }
-        return true
+        return findFolder(workspaceNodes(svc), planName) != null
     }
 
     private fun canGesture(svc: AccessibilityService): Boolean =
@@ -345,9 +464,26 @@ class AccessibilityFolderApplier(
         return pm.isInteractive
     }
 
+    private fun focusedPackage(svc: AccessibilityService): String? =
+        svc.rootInActiveWindow?.packageName?.toString()
+
+    private fun launcherFocused(svc: AccessibilityService): Boolean =
+        focusedPackage(svc) == MustangProfile.LAUNCHER
+
+    private fun systemUiFocused(svc: AccessibilityService): Boolean =
+        focusedPackage(svc) == "com.android.systemui"
+
+    private fun launcherWindowPresent(svc: AccessibilityService): Boolean {
+        if (launcherFocused(svc)) return true
+        return svc.windows?.any {
+            it.root?.packageName?.toString() == MustangProfile.LAUNCHER
+        } == true
+    }
+
     private fun launcherInFront(svc: AccessibilityService): Boolean {
-        val root = svc.rootInActiveWindow ?: return false
-        return root.packageName?.toString() == MustangProfile.LAUNCHER
+        if (launcherFocused(svc)) return true
+        // Heads-up / shade from the apply notification is still System UI.
+        return systemUiFocused(svc) && launcherWindowPresent(svc)
     }
 
     private fun drawerOpen(svc: AccessibilityService): Boolean {
@@ -367,16 +503,18 @@ class AccessibilityFolderApplier(
         )
     }
 
-    private fun iconOnWorkspace(svc: AccessibilityService, label: String): Boolean {
-        if (drawerOpen(svc)) return false
-        return nodesOf(svc)?.let { findWorkspaceIcon(it, label) } != null
-    }
+    private fun iconOnWorkspace(svc: AccessibilityService, label: String): Boolean =
+        findWorkspaceIcon(
+            workspaceInfos(svc),
+            label,
+            allAppsClosed = !drawerOpen(svc),
+        ) != null
 
     private fun folderVisible(svc: AccessibilityService, planName: String): Boolean =
-        nodesOf(svc)?.let { findFolder(it, planName) } != null
+        findFolder(workspaceNodes(svc), planName) != null
 
     private fun folderNamed(svc: AccessibilityService, planName: String): Boolean =
-        nodesOf(svc)?.any { isFolderNode(it, planName) } == true
+        workspaceNodes(svc).any { isFolderNode(it, planName) }
 
     private fun drawerDropSpot(svc: AccessibilityService): Pair<Float, Float> {
         val dm = svc.resources.displayMetrics
@@ -431,21 +569,18 @@ class AccessibilityFolderApplier(
         to: Pair<Float, Float>,
         dwellMs: Long,
     ): Boolean {
-        if (!canGesture(svc)) return false
-        val pickupPath = Path().apply { moveTo(from.first, from.second) }
-        val pickup = GestureDescription.StrokeDescription(pickupPath, 0, PICKUP_MS, true)
-        if (!dispatch(svc, pickup)) return false
-        if (!canGesture(svc)) return false
-        val movePath = Path().apply {
+        if (!screenOn(svc)) return false
+        val engageX = from.first + 24f
+        val engageY = from.second - 24f
+        val path = Path().apply {
             moveTo(from.first, from.second)
+            lineTo(engageX, engageY)
             lineTo(to.first, to.second)
         }
-        val move = pickup.continueStroke(movePath, 0, MOVE_MS, true)
-        if (!dispatch(svc, move)) return false
-        if (!canGesture(svc)) return false
-        val holdPath = Path().apply { moveTo(to.first, to.second) }
-        val hold = move.continueStroke(holdPath, 0, dwellMs, false)
-        return dispatch(svc, hold)
+        val stroke = GestureDescription.StrokeDescription(path, 550L, 1_200L)
+        val ok = dispatch(svc, stroke)
+        Log.i(TAG, "drag: single from=$from dest=$to -> $ok")
+        return ok
     }
 
     private suspend fun tap(svc: AccessibilityService, x: Float, y: Float): Boolean {
@@ -505,7 +640,13 @@ class AccessibilityFolderApplier(
         private const val TAG = "StowApply"
         private const val SETTLE_MS = 400L
         private const val DRAWER_SETTLE_MS = 500L
-        private const val PARK_SETTLE_MS = 700L
+        private const val PARK_SETTLE_MS = 800L
+        private const val WORKSPACE_SETTLE_MS = 700L
+        private const val WORKSPACE_POLL_MS = 200L
+        private const val WORKSPACE_POLLS = 15
+        private const val ALREADY_ON_HOME_POLLS = 3
+        private const val HOME_POLL_MS = 150L
+        private const val HOME_POLLS = 20
         private const val PICKUP_MS = 500L
         private const val MOVE_MS = 350L
         private const val DROP_MS = 80L
@@ -514,6 +655,9 @@ class AccessibilityFolderApplier(
         private const val GESTURE_TIMEOUT_MS = 5_000L
         private const val LAUNCHER_POLL_MS = 150L
         private const val LAUNCHER_WAIT_POLLS = 20
+        private const val MENU_POLL_MS = 150L
+        private const val MENU_POLLS = 8
+        private const val FOLDER_NEAR_PX = 140f
         private val manageAppsLabels = listOf("Manage apps", "Add apps")
         private val allAppsLabels = listOf("All apps", "Apps")
 
@@ -522,15 +666,45 @@ class AccessibilityFolderApplier(
             return collect(root)
         }
 
-        private fun collect(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
-            val out = mutableListOf<AccessibilityNodeInfo>()
-            fun walk(n: AccessibilityNodeInfo) {
-                out += n
+        private fun workspaceNodes(svc: AccessibilityService): List<AccessibilityNodeInfo> =
+            workspaceInfos(svc).map { it.node }
+
+        private data class NodeInfo(
+            val node: AccessibilityNodeInfo,
+            val ancestorIds: List<String>,
+        )
+
+        /**
+         * Walk from the root so workspace/hotseat ids are on the path.
+         * `parent.viewIdResourceName` is empty on Pixel 17.
+         */
+        private fun collectInfo(node: AccessibilityNodeInfo): List<NodeInfo> {
+            val out = mutableListOf<NodeInfo>()
+            fun walk(n: AccessibilityNodeInfo, ids: List<String>) {
+                val id = n.viewIdResourceName
+                val next = if (id.isNullOrEmpty()) ids else ids + id
+                out += NodeInfo(n, next)
                 for (i in 0 until n.childCount) {
-                    walk(n.getChild(i) ?: continue)
+                    walk(n.getChild(i) ?: continue, next)
                 }
             }
-            walk(node)
+            walk(node, emptyList())
+            return out
+        }
+
+        private fun collect(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> =
+            collectInfo(node).map { it.node }
+
+        private fun workspaceInfos(svc: AccessibilityService): List<NodeInfo> {
+            val out = mutableListOf<NodeInfo>()
+            val seen = HashSet<Int>()
+            fun addTree(root: AccessibilityNodeInfo?) {
+                if (root == null) return
+                if (!seen.add(System.identityHashCode(root))) return
+                out += collectInfo(root)
+            }
+            addTree(svc.rootInActiveWindow)
+            svc.windows?.forEach { addTree(it.root) }
             return out
         }
 
@@ -581,16 +755,56 @@ class AccessibilityFolderApplier(
         private fun isAddToHomeNode(node: AccessibilityNodeInfo): Boolean =
             NodeMatch.isAddToHome(nodeText(node), nodeDesc(node))
 
+        private fun findAddToHomeMenuItem(
+            nodes: List<AccessibilityNodeInfo>,
+        ): AccessibilityNodeInfo? {
+            val matches = nodes.filter { node ->
+                isAddToHomeMenuItem(node) && hasVisibleBounds(node)
+            }
+            if (matches.isEmpty()) return null
+            return matches.firstOrNull { node ->
+                NodeMatch.isSystemShortcut(node.viewIdResourceName) ||
+                    ancestorIds(node).any(NodeMatch::isSystemShortcut)
+            } ?: matches.firstOrNull()
+        }
+
+        private fun isAddToHomeMenuItem(node: AccessibilityNodeInfo): Boolean {
+            if (NodeMatch.isDeepShortcutPin(node.viewIdResourceName)) return false
+            return isAddToHomeNode(node)
+        }
+
+        private fun nodesOfAllWindows(svc: AccessibilityService): List<AccessibilityNodeInfo> {
+            val out = mutableListOf<AccessibilityNodeInfo>()
+            val seen = HashSet<Int>()
+            fun addTree(root: AccessibilityNodeInfo?) {
+                if (root == null) return
+                if (!seen.add(System.identityHashCode(root))) return
+                out += collect(root)
+            }
+            addTree(svc.rootInActiveWindow)
+            svc.windows?.forEach { addTree(it.root) }
+            return out
+        }
+
+        private fun logVisibleMenu(svc: AccessibilityService, label: String) {
+            val nodes = nodesOfAllWindows(svc)
+            val popup = nodes.any { NodeMatch.isPopupContainer(it.viewIdResourceName) }
+            val labeled = nodes.mapNotNull { node ->
+                val t = nodeText(node) ?: nodeDesc(node) ?: return@mapNotNull null
+                t.takeIf { it.isNotBlank() }
+            }.distinct()
+            Log.i(TAG, "parkFromDrawer: no Add to home for $label popup=$popup items=$labeled")
+        }
+
         private fun named(node: AccessibilityNodeInfo, name: String): Boolean =
             nodeText(node).equals(name, ignoreCase = true) ||
                 nodeDesc(node).equals(name, ignoreCase = true)
 
         private fun isFolderNode(node: AccessibilityNodeInfo, name: String): Boolean {
-            if (!named(node, name)) return false
             if (isNameFieldNode(node)) return false
             val cls = node.className?.toString().orEmpty()
             if (cls.contains("EditText")) return false
-            return true
+            return named(node, name) || NodeMatch.isNamedFolder(nodeDesc(node), name)
         }
 
         private fun isGenericFolderNode(node: AccessibilityNodeInfo): Boolean {
@@ -605,14 +819,40 @@ class AccessibilityFolderApplier(
             planName: String,
         ): AccessibilityNodeInfo? =
             nodes.firstOrNull { isFolderNode(it, planName) }
-                ?: nodes.firstOrNull { isFolderNode(it, "Folder") }
-                ?: nodes.firstOrNull(::isGenericFolderNode)
+
+        private fun findFolderNear(
+            nodes: List<AccessibilityNodeInfo>,
+            drop: Pair<Float, Float>,
+        ): AccessibilityNodeInfo? {
+            val folders = nodes.filter { isGenericFolderNode(it) && hasVisibleBounds(it) }
+            return folders.minByOrNull { node ->
+                val c = center(node) ?: return@minByOrNull Float.MAX_VALUE
+                val dx = c.first - drop.first
+                val dy = c.second - drop.second
+                dx * dx + dy * dy
+            }?.takeIf { node ->
+                val c = center(node) ?: return@takeIf false
+                val dx = c.first - drop.first
+                val dy = c.second - drop.second
+                dx * dx + dy * dy < FOLDER_NEAR_PX * FOLDER_NEAR_PX
+            }
+        }
 
         private fun findCheckable(
             nodes: List<AccessibilityNodeInfo>,
             label: String,
         ): AccessibilityNodeInfo? =
             nodes.firstOrNull { it.isCheckable && (nodeText(it) == label || nodeDesc(it) == label) }
+
+        private fun isDrawerResultIcon(node: AccessibilityNodeInfo): Boolean {
+            if (!hasVisibleBounds(node)) return false
+            if (node.isEditable) return false
+            val cls = node.className?.toString().orEmpty()
+            if (cls.contains("EditText")) return false
+            if (isDrawerSearchNode(node)) return false
+            if (isNameFieldNode(node)) return false
+            return true
+        }
 
         private fun findIcon(
             nodes: List<AccessibilityNodeInfo>,
@@ -622,26 +862,22 @@ class AccessibilityFolderApplier(
             nodes.firstOrNull { node ->
                 node !== excluding &&
                     (nodeText(node) == label || nodeDesc(node) == label) &&
-                    hasVisibleBounds(node)
+                    isDrawerResultIcon(node)
             }
 
         private fun findWorkspaceIcon(
-            nodes: List<AccessibilityNodeInfo>,
+            infos: List<NodeInfo>,
             label: String,
             excluding: AccessibilityNodeInfo? = null,
+            allAppsClosed: Boolean = false,
         ): AccessibilityNodeInfo? =
-            nodes.firstOrNull { node ->
+            infos.firstOrNull { info ->
+                val node = info.node
                 node !== excluding &&
                     (nodeText(node) == label || nodeDesc(node) == label) &&
                     hasVisibleBounds(node) &&
-                    isWorkspaceIcon(node)
-            }
-
-        private fun isWorkspaceIcon(node: AccessibilityNodeInfo): Boolean {
-            val ids = ancestorIds(node)
-            if (ids.any(NodeMatch::isAllAppsContainer)) return false
-            return ids.any(NodeMatch::isWorkspaceContainer)
-        }
+                    NodeMatch.isParkedOnWorkspace(info.ancestorIds, allAppsClosed)
+            }?.node
 
         private fun ancestorIds(node: AccessibilityNodeInfo): List<String> {
             val ids = mutableListOf<String>()

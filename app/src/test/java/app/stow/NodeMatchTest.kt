@@ -47,8 +47,19 @@ class NodeMatchTest {
     @Test
     fun addToHomeScreen_isAddToHome() {
         assertTrue(NodeMatch.isAddToHome("Add to Home screen", null))
+        assertTrue(NodeMatch.isAddToHome("Add to home screen", null))
         assertTrue(NodeMatch.isAddToHome(null, "Add to home"))
+        assertTrue(NodeMatch.isAddToHome(null, "+ Add to Home screen"))
         assertFalse(NodeMatch.isAddToHome("App info", "Widgets"))
+    }
+
+    @Test
+    fun popupAndPin_ids() {
+        assertTrue(NodeMatch.isPopupContainer("com.google.android.apps.nexuslauncher:id/popup_container"))
+        assertTrue(NodeMatch.isSystemShortcut("com.google.android.apps.nexuslauncher:id/system_shortcut"))
+        assertTrue(NodeMatch.isDeepShortcutPin("com.google.android.apps.nexuslauncher:id/deep_shortcut_add_button"))
+        assertFalse(NodeMatch.isDeepShortcutPin("com.google.android.apps.nexuslauncher:id/system_shortcut"))
+        assertFalse(NodeMatch.isPopupContainer("com.google.android.apps.nexuslauncher:id/workspace"))
     }
 
     @Test
@@ -130,6 +141,35 @@ class NodeMatchTest {
         assertTrue(NodeMatch.isAllAppsContainer("com.google.android.apps.nexuslauncher:id/search_container_all_apps"))
         assertFalse(NodeMatch.isAllAppsContainer("com.google.android.apps.nexuslauncher:id/search_container_workspace"))
         assertFalse(NodeMatch.isAllAppsContainer("com.google.android.apps.nexuslauncher:id/workspace"))
+    }
+
+    @Test
+    fun parkedOnWorkspace_requiresWorkspaceNotAllApps() {
+        val workspace = "com.google.android.apps.nexuslauncher:id/workspace"
+        val hotseat = "com.google.android.apps.nexuslauncher:id/hotseat"
+        val apps = "com.google.android.apps.nexuslauncher:id/apps_list_view"
+        val drag = "com.google.android.apps.nexuslauncher:id/drag_layer"
+        assertTrue(NodeMatch.isParkedOnWorkspace(listOf(drag, workspace)))
+        assertTrue(NodeMatch.isParkedOnWorkspace(listOf(drag, hotseat)))
+        assertFalse(NodeMatch.isParkedOnWorkspace(listOf(drag, apps)))
+        assertFalse(NodeMatch.isParkedOnWorkspace(listOf(drag, workspace, apps)))
+        assertFalse(NodeMatch.isParkedOnWorkspace(listOf(drag)))
+        assertFalse(NodeMatch.isParkedOnWorkspace(emptyList()))
+        assertFalse(NodeMatch.isParkedOnWorkspace(emptyList(), allAppsClosed = false))
+        assertTrue(NodeMatch.isParkedOnWorkspace(emptyList(), allAppsClosed = true))
+        assertFalse(NodeMatch.isParkedOnWorkspace(listOf(apps), allAppsClosed = true))
+        assertTrue(NodeMatch.isParkedOnWorkspace(listOf(drag, workspace), allAppsClosed = false))
+    }
+
+    @Test
+    fun pixelFolderDesc_isNamedFolder() {
+        assertTrue(NodeMatch.isNamedFolder("Folder: StowTest, 2 items", "StowTest"))
+        assertTrue(NodeMatch.isNamedFolder("Folder: StowTest", "StowTest"))
+        assertTrue(NodeMatch.isNamedFolder("Folder: Bank, 4 or more items", "Bank"))
+        assertFalse(NodeMatch.isNamedFolder("Folder: Unnamed folder, 2 items", "StowTest"))
+        assertFalse(NodeMatch.isNamedFolder("Folder: Stow Testing, 2 items", "Stow"))
+        assertFalse(NodeMatch.isNamedFolder("Chrome", "StowTest"))
+        assertFalse(NodeMatch.isNamedFolder(null, "StowTest"))
     }
 
     @Test
