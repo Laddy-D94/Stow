@@ -446,6 +446,15 @@ class AccessibilityFolderApplier(
         nameField: AccessibilityNodeInfo,
     ): Boolean {
         dismissShade(svc)
+        nameField.performAction(AccessibilityNodeInfo.ACTION_CLEAR_FOCUS)
+        delay(200L)
+        val tree = nodesOf(svc).orEmpty()
+        val layer = tree.firstOrNull { NodeMatch.isDragLayer(it.viewIdResourceName) }
+        if (layer != null) {
+            click(layer)
+            delay(FOLDER_SETTLE_MS)
+            if (folderClosedAndNamed(svc, planName)) return true
+        }
         val dm = svc.resources.displayMetrics
         val field = Rect()
         nameField.getBoundsInScreen(field)

@@ -133,6 +133,8 @@ class NodeMatchTest {
 
     @Test
     fun workspaceAndAllApps_ids() {
+        assertTrue(NodeMatch.isDragLayer("com.google.android.apps.nexuslauncher:id/drag_layer"))
+        assertFalse(NodeMatch.isDragLayer("com.google.android.apps.nexuslauncher:id/workspace"))
         assertTrue(NodeMatch.isWorkspaceContainer("com.google.android.apps.nexuslauncher:id/workspace"))
         assertTrue(NodeMatch.isWorkspaceContainer("com.google.android.apps.nexuslauncher:id/hotseat"))
         assertFalse(NodeMatch.isWorkspaceContainer("com.google.android.apps.nexuslauncher:id/search_container_workspace"))
@@ -188,7 +190,7 @@ class NodeMatchTest {
             screenHeight = 2992,
         )
         assertTrue(taps.contains(672 to 260))
-        assertTrue(taps.all { it.second == 260 })
+        assertTrue(taps.contains(80 to 900))
         assertTrue(taps.none { kotlin.math.abs(it.second - 518) < 40 })
         assertTrue(taps.none { it.second in 659..791 })
     }

@@ -91,6 +91,11 @@ object NodeMatch {
         return id.endsWith(":id/folder_name")
     }
 
+    fun isDragLayer(resourceId: String?): Boolean {
+        val id = resourceId ?: return false
+        return id.endsWith(":id/drag_layer")
+    }
+
     /**
      * All Apps is open only when the drawer search field is present *and*
      * either that field sits near the top (Pixel All Apps) or an A–Z index
@@ -135,6 +140,7 @@ object NodeMatch {
         return listOf(
             cx to upperY,
             leftX to upperY,
+            80 to 900,
         ).distinct()
     }
 
