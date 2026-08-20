@@ -183,6 +183,26 @@ object NodeMatch {
         ).distinct()
     }
 
+    fun isImePackage(packageName: String?): Boolean {
+        val p = packageName?.lowercase() ?: return false
+        return "inputmethod" in p
+    }
+
+    /**
+     * Gboard's IME action key (`Done` / `key_pos_ime_action`). Pixel
+     * commits a folder rename here, not on a scrim tap. Never match IME
+     * Back or a launcher control labeled Done.
+     */
+    fun isImeDone(resourceId: String?, desc: String?, packageName: String?): Boolean {
+        if (!isImePackage(packageName)) return false
+        val id = resourceId.orEmpty()
+        if (id.endsWith(":id/input_method_nav_back") || id.endsWith(":id/key_pos_del")) {
+            return false
+        }
+        if (id.endsWith(":id/key_pos_ime_action")) return true
+        return desc?.trim().equals("Done", ignoreCase = true)
+    }
+
     /**
      * Pixel: "Add to folder: StowTest".
      * Rejects unnamed "Add to folder with Chrome".

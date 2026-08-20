@@ -402,6 +402,10 @@ class AccessibilityFolderApplier(
             nodes = nodesOf(svc) ?: return false
         }
         val nameField = nodes.firstOrNull(::isNameFieldNode) ?: return false
+        if (!nameField.isFocused) {
+            click(nameField)
+            delay(SETTLE_MS)
+        }
         val named = setText(nameField, planName)
         if (!named) Log.i(TAG, "openAndNameFolder: SET_TEXT failed for $planName")
         if (!named) return false
@@ -436,6 +440,10 @@ class AccessibilityFolderApplier(
             tree = nodesOf(svc) ?: return false
         }
         val nameField = tree.firstOrNull(::isNameFieldNode) ?: return false
+        if (!nameField.isFocused) {
+            click(nameField)
+            delay(SETTLE_MS)
+        }
         val named = setText(nameField, planName)
         Log.i(TAG, "nameCreatedFolder: SET_TEXT $planName -> $named")
         if (!named) return false
@@ -443,9 +451,10 @@ class AccessibilityFolderApplier(
     }
 
     /**
-     * Pixel commits folder rename by tapping the dimmed workspace, not Back
-     * (Back restores the auto-title, usually "Tools"). HOME too early also
-     * leaves the closed icon unlabeled.
+     * Pixel commits the folder title on IME Done (Gboard `key_pos_ime_action`).
+     * SET_TEXT alone only mutates the EditText; CLEAR_FOCUS / Back / HOME /
+     * a scrim tap before Done leaves the closed icon as "Tools". After Done,
+     * tap outside to close the sheet.
      */
     private suspend fun commitFolderRename(
         svc: AccessibilityService,
@@ -453,9 +462,25 @@ class AccessibilityFolderApplier(
         nameField: AccessibilityNodeInfo,
     ): Boolean {
         dismissShade(svc)
-        nameField.performAction(AccessibilityNodeInfo.ACTION_CLEAR_FOCUS)
-        delay(200L)
-        val tree = nodesOf(svc).orEmpty()
+        if (!nameField.isFocused) {
+            click(nameField)
+            delay(SETTLE_MS)
+        }
+        val imeDone = awaitImeDone(svc)
+        var finished = false
+        if (imeDone != null) {
+            finished = click(imeDone)
+            Log.i(TAG, "commitFolderRename: IME Done -> $finished")
+        }
+        if (!finished) {
+            finished = nameField.performAction(
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id,
+            )
+            Log.i(TAG, "commitFolderRename: ACTION_IME_ENTER -> $finished")
+        }
+        delay(FOLDER_SETTLE_MS)
+        if (folderClosedAndNamed(svc, planName)) return true
+        val tree = nodesOfAllWindows(svc)
         val field = Rect()
         nameField.getBoundsInScreen(field)
         val sheet = folderSheetBounds(tree, field)
@@ -468,25 +493,30 @@ class AccessibilityFolderApplier(
             screenWidth = dm.widthPixels,
             screenHeight = dm.heightPixels,
         )
-        val extras = NodeMatch.scrimTaps(
-            fieldLeft = field.left,
-            fieldTop = field.top,
-            fieldBottom = field.bottom,
-            screenWidth = dm.widthPixels,
-            screenHeight = dm.heightPixels,
-        )
-        val taps = listOf(outside) + extras
-        Log.i(TAG, "commitFolderRename: field=$field sheet=$sheet taps=$taps")
-        for ((x, y) in taps) {
-            tap(svc, x.toFloat(), y.toFloat())
-            delay(FOLDER_SETTLE_MS)
-            if (folderClosedAndNamed(svc, planName)) return true
-        }
+        Log.i(TAG, "commitFolderRename: after Done field=$field sheet=$sheet close=$outside")
+        tap(svc, outside.first.toFloat(), outside.second.toFloat())
+        delay(FOLDER_SETTLE_MS)
+        if (folderClosedAndNamed(svc, planName)) return true
         svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
         delay(SETTLE_MS)
         val ok = folderClosedAndNamed(svc, planName)
         Log.i(TAG, "commitFolderRename: after HOME named=$ok")
         return ok
+    }
+
+    private suspend fun awaitImeDone(svc: AccessibilityService): AccessibilityNodeInfo? {
+        repeat(MENU_POLLS) {
+            delay(MENU_POLL_MS)
+            val node = nodesOfAllWindows(svc).firstOrNull { candidate ->
+                NodeMatch.isImeDone(
+                    candidate.viewIdResourceName,
+                    nodeDesc(candidate),
+                    candidate.packageName?.toString(),
+                )
+            }
+            if (node != null) return node
+        }
+        return null
     }
 
     private fun folderSheetBounds(tree: List<AccessibilityNodeInfo>, nameField: Rect): Rect {

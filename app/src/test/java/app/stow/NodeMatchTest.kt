@@ -246,6 +246,50 @@ class NodeMatchTest {
     }
 
     @Test
+    fun gboardDoneKey_isImeDone() {
+        assertTrue(
+            NodeMatch.isImeDone(
+                resourceId = "com.google.android.inputmethod.latin:id/key_pos_ime_action",
+                desc = "Done",
+                packageName = "com.google.android.inputmethod.latin",
+            ),
+        )
+        assertTrue(
+            NodeMatch.isImeDone(
+                resourceId = null,
+                desc = "Done",
+                packageName = "com.google.android.inputmethod.latin",
+            ),
+        )
+    }
+
+    @Test
+    fun imeBackAndLauncherDone_areNotImeDone() {
+        assertFalse(
+            NodeMatch.isImeDone(
+                resourceId = "com.google.android.inputmethod.latin:id/input_method_nav_back",
+                desc = "Back",
+                packageName = "com.google.android.inputmethod.latin",
+            ),
+        )
+        assertFalse(
+            NodeMatch.isImeDone(
+                resourceId = null,
+                desc = "Done",
+                packageName = "com.google.android.apps.nexuslauncher",
+            ),
+        )
+        assertFalse(
+            NodeMatch.isImeDone(
+                resourceId = "com.google.android.inputmethod.latin:id/key_pos_del",
+                desc = "Delete",
+                packageName = "com.google.android.inputmethod.latin",
+            ),
+        )
+        assertFalse(NodeMatch.isImeDone(null, "Done", null))
+    }
+
+    @Test
     fun addToNamedFolder_rejectsUnnamedWithApp() {
         assertTrue(NodeMatch.isAddToNamedFolder("Add to folder: StowTest", "StowTest"))
         assertTrue(NodeMatch.isAddToNamedFolder("Add to folder: Bank", "Bank"))
