@@ -181,7 +181,6 @@ class NodeMatchTest {
 
     @Test
     fun scrimTaps_preferUpperBandNotIconRow() {
-        // Observed mustang: name field Rect(798, 659 - 1157, 791), icons around y=518.
         val taps = NodeMatch.scrimTaps(
             fieldLeft = 798,
             fieldTop = 659,
@@ -193,6 +192,37 @@ class NodeMatchTest {
         assertTrue(taps.contains(80 to 900))
         assertTrue(taps.none { kotlin.math.abs(it.second - 518) < 40 })
         assertTrue(taps.none { it.second in 659..791 })
+    }
+
+    @Test
+    fun scrimOutside_lowerSheet_tapsJustAbove() {
+        // Bank folder on mustang: content 80,1298-725,2129 plus name below.
+        val tap = NodeMatch.scrimTapOutsideSheet(
+            sheetLeft = 80,
+            sheetTop = 1298,
+            sheetRight = 725,
+            sheetBottom = 2261,
+            screenWidth = 1344,
+            screenHeight = 2992,
+        )
+        assertTrue(tap.second in 700..1298)
+        assertTrue(tap.first in 80..725)
+    }
+
+    @Test
+    fun scrimOutside_topRowSheet_tapsBesideNotOnIcons() {
+        // StowTest create: name field Rect(798, 659 - 1157, 791)
+        val tap = NodeMatch.scrimTapOutsideSheet(
+            sheetLeft = 798,
+            sheetTop = 659,
+            sheetRight = 1157,
+            sheetBottom = 1500,
+            screenWidth = 1344,
+            screenHeight = 2992,
+        )
+        assertTrue(tap.first >= 1157)
+        assertTrue(tap.second !in 659..791 || tap.first !in 798..1157)
+        assertTrue(kotlin.math.abs(tap.second - 518) >= 40 || tap.first >= 1157)
     }
 
     @Test

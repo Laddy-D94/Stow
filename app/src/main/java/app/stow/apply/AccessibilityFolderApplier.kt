@@ -456,38 +456,52 @@ class AccessibilityFolderApplier(
         nameField.performAction(AccessibilityNodeInfo.ACTION_CLEAR_FOCUS)
         delay(200L)
         val tree = nodesOf(svc).orEmpty()
-        val layer = tree.firstOrNull { NodeMatch.isDragLayer(it.viewIdResourceName) }
-        if (layer != null) {
-            click(layer)
-            delay(FOLDER_SETTLE_MS)
-            if (folderClosedAndNamed(svc, planName)) return true
-        }
-        val dm = svc.resources.displayMetrics
         val field = Rect()
         nameField.getBoundsInScreen(field)
-        val taps = NodeMatch.scrimTaps(
+        val sheet = folderSheetBounds(tree, field)
+        val dm = svc.resources.displayMetrics
+        val outside = NodeMatch.scrimTapOutsideSheet(
+            sheetLeft = sheet.left,
+            sheetTop = sheet.top,
+            sheetRight = sheet.right,
+            sheetBottom = sheet.bottom,
+            screenWidth = dm.widthPixels,
+            screenHeight = dm.heightPixels,
+        )
+        val extras = NodeMatch.scrimTaps(
             fieldLeft = field.left,
             fieldTop = field.top,
             fieldBottom = field.bottom,
             screenWidth = dm.widthPixels,
             screenHeight = dm.heightPixels,
         )
-        Log.i(TAG, "commitFolderRename: field=$field taps=$taps")
+        val taps = listOf(outside) + extras
+        Log.i(TAG, "commitFolderRename: field=$field sheet=$sheet taps=$taps")
         for ((x, y) in taps) {
             tap(svc, x.toFloat(), y.toFloat())
             delay(FOLDER_SETTLE_MS)
             if (folderClosedAndNamed(svc, planName)) return true
         }
-        // IME may swallow the first tap.
-        val (rx, ry) = taps.first()
-        tap(svc, rx.toFloat(), ry.toFloat())
-        delay(FOLDER_SETTLE_MS)
-        if (folderClosedAndNamed(svc, planName)) return true
         svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
         delay(SETTLE_MS)
         val ok = folderClosedAndNamed(svc, planName)
         Log.i(TAG, "commitFolderRename: after HOME named=$ok")
         return ok
+    }
+
+    private fun folderSheetBounds(tree: List<AccessibilityNodeInfo>, nameField: Rect): Rect {
+        val sheet = Rect(nameField)
+        for (node in tree) {
+            val id = node.viewIdResourceName
+            if (!NodeMatch.isFolderContent(id) &&
+                !NodeMatch.isFolderFooter(id) &&
+                !NodeMatch.isFolderNameField(id)
+            ) continue
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            if (r.width() > 0 && r.height() > 0) sheet.union(r)
+        }
+        return sheet
     }
 
     private fun folderClosedAndNamed(svc: AccessibilityService, planName: String): Boolean {

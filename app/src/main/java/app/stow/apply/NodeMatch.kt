@@ -96,6 +96,45 @@ object NodeMatch {
         return id.endsWith(":id/drag_layer")
     }
 
+    fun isFolderContent(resourceId: String?): Boolean {
+        val id = resourceId ?: return false
+        return id.endsWith(":id/folder_content")
+    }
+
+    fun isFolderFooter(resourceId: String?): Boolean {
+        val id = resourceId ?: return false
+        return id.endsWith(":id/folder_footer")
+    }
+
+    /**
+     * Point on the dimmed workspace outside an open Pixel folder sheet.
+     * Back cancels rename. A tap in the At a Glance band (~y=240) does not
+     * commit. A tap just above a *lower* sheet does. A *top-row* sheet sits
+     * on the icon row, so tap beside it instead.
+     */
+    fun scrimTapOutsideSheet(
+        sheetLeft: Int,
+        sheetTop: Int,
+        sheetRight: Int,
+        sheetBottom: Int,
+        screenWidth: Int,
+        screenHeight: Int,
+    ): Pair<Int, Int> {
+        val minY = 220
+        val maxY = (screenHeight - 160).coerceAtLeast(minY)
+        val cx = ((sheetLeft + sheetRight) / 2).coerceIn(80, (screenWidth - 80).coerceAtLeast(80))
+        val cy = ((sheetTop + sheetBottom) / 2).coerceIn(minY, maxY)
+        val aboveY = sheetTop - 80
+        if (aboveY >= 700) return cx to aboveY
+        val rightX = sheetRight + 100
+        if (rightX < screenWidth - 40) return rightX to cy
+        val leftX = sheetLeft - 100
+        if (leftX > 40) return leftX to cy
+        val belowY = sheetBottom + 80
+        if (belowY <= maxY) return cx to belowY
+        return 80 to 900
+    }
+
     /**
      * All Apps is open only when the drawer search field is present *and*
      * either that field sits near the top (Pixel All Apps) or an A–Z index
