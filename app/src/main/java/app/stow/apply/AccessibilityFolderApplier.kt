@@ -449,22 +449,22 @@ class AccessibilityFolderApplier(
         val dm = svc.resources.displayMetrics
         val field = Rect()
         nameField.getBoundsInScreen(field)
-        val xs = listOf(dm.widthPixels / 2f, dm.widthPixels * 0.20f, dm.widthPixels * 0.80f)
-        val ys = listOf(
-            NodeMatch.scrimTapY(field.top, dm.heightPixels).toFloat(),
-            NodeMatch.scrimTapY(field.top - 80, dm.heightPixels).toFloat(),
-            (dm.heightPixels * 0.22f),
-        ).distinct()
-        Log.i(TAG, "commitFolderRename: field=$field ys=$ys")
-        for (y in ys) {
-            for (x in xs.take(1)) {
-                tap(svc, x, y)
-                delay(FOLDER_SETTLE_MS)
-                if (folderClosedAndNamed(svc, planName)) return true
-            }
+        val taps = NodeMatch.scrimTaps(
+            fieldLeft = field.left,
+            fieldTop = field.top,
+            fieldBottom = field.bottom,
+            screenWidth = dm.widthPixels,
+            screenHeight = dm.heightPixels,
+        )
+        Log.i(TAG, "commitFolderRename: field=$field taps=$taps")
+        for ((x, y) in taps) {
+            tap(svc, x.toFloat(), y.toFloat())
+            delay(FOLDER_SETTLE_MS)
+            if (folderClosedAndNamed(svc, planName)) return true
         }
-        // Second pass: IME may have eaten the first tap.
-        tap(svc, dm.widthPixels / 2f, ys.first())
+        // IME may swallow the first tap.
+        val (rx, ry) = taps.first()
+        tap(svc, rx.toFloat(), ry.toFloat())
         delay(FOLDER_SETTLE_MS)
         if (folderClosedAndNamed(svc, planName)) return true
         svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)

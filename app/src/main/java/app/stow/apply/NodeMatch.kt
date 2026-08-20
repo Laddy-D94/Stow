@@ -117,15 +117,25 @@ object NodeMatch {
     }
 
     /**
-     * Y for the dimmed workspace above an open Pixel folder sheet.
-     * [nameFieldTop] is the folder title field; tapping Back cancels rename.
-     * Stay below the status/At a Glance band and above the sheet.
+     * Dimmed-workspace taps that commit a Pixel folder rename.
+     * Back cancels. Tapping the name field or the icon row also fails.
+     * Prefer the At a Glance / wallpaper band, then a point left of the sheet.
      */
-    fun scrimTapY(nameFieldTop: Int, screenHeight: Int, minY: Int = 220): Int {
-        if (screenHeight <= 0) return minY
-        val preferred = nameFieldTop - 120
-        val maxY = (screenHeight * 0.38f).toInt().coerceAtLeast(minY)
-        return preferred.coerceIn(minY, maxY)
+    fun scrimTaps(
+        fieldLeft: Int,
+        fieldTop: Int,
+        fieldBottom: Int,
+        screenWidth: Int,
+        screenHeight: Int,
+    ): List<Pair<Int, Int>> {
+        if (screenWidth <= 0 || screenHeight <= 0) return listOf(200 to 260)
+        val cx = screenWidth / 2
+        val upperY = 260
+        val leftX = 160.coerceAtMost((fieldLeft - 140).coerceAtLeast(80))
+        return listOf(
+            cx to upperY,
+            leftX to upperY,
+        ).distinct()
     }
 
     /**

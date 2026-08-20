@@ -178,17 +178,19 @@ class NodeMatchTest {
     }
 
     @Test
-    fun scrimTapY_sitsAboveLowerSheet() {
-        // Pixel 10 Pro XL: folder name field sits in the lower half.
-        assertTrue(NodeMatch.scrimTapY(nameFieldTop = 1800, screenHeight = 2992) in 220..1137)
-        assertTrue(NodeMatch.scrimTapY(nameFieldTop = 1800, screenHeight = 2992) < 1800)
-    }
-
-    @Test
-    fun scrimTapY_clearsStatusBand() {
-        val y = NodeMatch.scrimTapY(nameFieldTop = 400, screenHeight = 2992)
-        assertTrue(y >= 220)
-        assertTrue(y <= 400)
+    fun scrimTaps_preferUpperBandNotIconRow() {
+        // Observed mustang: name field Rect(798, 659 - 1157, 791), icons around y=518.
+        val taps = NodeMatch.scrimTaps(
+            fieldLeft = 798,
+            fieldTop = 659,
+            fieldBottom = 791,
+            screenWidth = 1344,
+            screenHeight = 2992,
+        )
+        assertTrue(taps.contains(672 to 260))
+        assertTrue(taps.all { it.second == 260 })
+        assertTrue(taps.none { kotlin.math.abs(it.second - 518) < 40 })
+        assertTrue(taps.none { it.second in 659..791 })
     }
 
     @Test
