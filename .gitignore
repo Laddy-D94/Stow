@@ -7,3 +7,12 @@
 local.properties
 *.iml
 .idea/
+
+# local device dumps / one-off patch scripts
+stow-*.xml
+stow-*.png
+stow-*.log
+shot-*.png
+_parse_*.py
+_patch*.py
+_*.txt

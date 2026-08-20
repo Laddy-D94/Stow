@@ -1,8 +1,8 @@
-# Handoff: Stow — make native Apply actually work on a Pixel 10 Pro XL
+﻿# Handoff: Stow — native Apply works on mustang; harden rename + MERGE next
 
-You are continuing **Stow**, a sideloaded Kotlin/Compose Android app. The planner is in good shape. **Native Apply is not.** That is the job.
+You are continuing **Stow**, a sideloaded Kotlin/Compose Android app (`app.stow`). The planner is in good shape. **Native Apply now creates a real Pixel folder** on a Pixel 10 Pro XL. Do not rebuild the planner.
 
-Do not rebuild the planner. Do not replace Pixel Launcher. Do not write `launcher.db`. Do not `am start` Pixel’s unexported Folder Creator. Do not call unpublished `moveItem` or published `removeItem`. Success is: Confirm Apply → a **real Pixel Launcher folder** on the home screen with the planned apps.
+Pass this back to **Build** for follow-on work. Forge proved CREATE on device 2026-08-19.
 
 ## Repo and machine
 
@@ -11,12 +11,11 @@ Do not rebuild the planner. Do not replace Pixel Launcher. Do not write `launche
 | Local | `C:\Users\ladri\Stow` |
 | GitHub (private) | https://github.com/Laddy-D94/Stow |
 | Branch | `main` tracking `origin/main` |
-| HEAD (when this file was written) | `8697b1b` — `fix: treat Pixel as home when AutoTools also registers HOME` |
 | Package | `app.stow` |
 | JDK | `C:\Program Files\Microsoft\jdk-17.0.20.8-hotspot` |
 | SDK | `%LOCALAPPDATA%\Android\Sdk` (compileSdk / minSdk / targetSdk **35**) |
 | Spec | `docs/superpowers/specs/2026-08-19-stow-design.md` |
-| Plan | `docs/superpowers/plans/2026-08-19-stow.md` (all 14 tasks implemented) |
+| Plan | `docs/superpowers/plans/2026-08-19-stow.md` (planner tasks done) |
 
 ```powershell
 cd C:\Users\ladri\Stow
@@ -28,106 +27,56 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 & "$env:ANDROID_HOME\platform-tools\adb.exe" shell pm grant app.stow android.permission.POST_NOTIFICATIONS
 ```
 
-Then enable **Stow** in Accessibility. Optional: Shizuku, usage access.
+Then enable **Stow** in Accessibility. `install -r` can drop the service after `accessibility_service.xml` changes — turn it back on before Confirm.
 
-## Device (must verify on this phone, not emulator)
+Do not commit `stow-*.xml`, `_parse_*.py`, `_patch*.py`, or `shot-*.png` (local dumps).
 
-Pixel 10 Pro XL, product **`mustang`**, Android 17 (SDK 37), build `CP2A.260805.005`, serial `58200DLCQ0053Y`.
+## Device (verify here, not emulator)
 
-- Default HOME is now **Pixel Launcher** (`com.google.android.apps.nexuslauncher/.NexusLauncherActivity`). We set **Always** during testing because **AutoTools** (`com.joaomgcd.autotools`) also registers as HOME and was causing the system chooser.
-- Pixel Launcher versionName **17**, versionCode **907**. Apply is gated on exact `mustang` + that package + `907`. An OTA that bumps `versionCode` will disable Apply until you update `DeviceProfile.LAUNCHER_VERSION_CODE`.
+Pixel 10 Pro XL, product **`mustang`**, Android 17 (SDK 37), serial `58200DLCQ0053Y`.
+
+- HOME is **Pixel Launcher** (`com.google.android.apps.nexuslauncher/.NexusLauncherActivity`). AutoTools also registers HOME; set Pixel → Always.
+- Launcher versionName **17**, versionCode **907**. Apply is gated on `mustang` + that package + `907`. An OTA that bumps `versionCode` disables Apply until `DeviceProfile.LAUNCHER_VERSION_CODE` is updated.
 - Display 1344×2992, density 480 with override **330**.
-- Stow is **already installed** (`app.stow` 0.1.0). Accessibility for Stow was left **on**. Saved plans on device: **Google** (71 `com.google.*` launchables) and **StowTest** (Chrome + Settings).
+- Saved plans: **Google** (71 apps — do not Apply while debugging), **StowTest** (Chrome + Settings).
 
-Pixel Launcher internals (pulled from this phone, not exported):
+## What works (proved on this phone)
 
-- `FolderCreatorActivity` — action `com.android.launcher3.FOLDER_CREATION`
-- `OrganizerActivity` — action `com.android.launcher3.ORGANIZER`
-- App Functions: `getCurrentWorkspace`, `getInstalledApps`, `getInstalledWidgets`, `removeItem`. `moveItem` exists in DEX, **not published**.
-- `cmd app_function execute-app-function … getCurrentWorkspace` currently throws AppFunctionException 3000 (cannot instantiate `WorkspaceAppFunctions`).
+1. **Park:** All Apps icon has a11y action `Add to home screen` (not on the icon as a generic action until QPR2; also a long-press menu row `id/system_shortcut`). After add, **HOME and wait**. Verify on the **workspace** tree, not All Apps. Pixel a11y nodes often have **empty `viewIdResourceName`** — do not require parent IDs.
+2. **Folder create:** `dispatchGesture` / `continueStroke` returns true but **does not pick up workspace icons**. Use Pixel workspace actions: **Move item** → **Create folder with: \<other icon\>**. `adb shell input draganddrop` can move icons; a11y gestures cannot.
+3. **Name:** Pixel auto-titles new folders **Tools**. `SET_TEXT` on `folder_name` writes the plan name, but **BACK discards the icon label**. Commit by tapping the **scrim** (~y 240), not Back. After a 2026-08-19 re-Confirm, the open folder showed StowTest while the closed icon still said Tools until a scrim tap. Then home became `Folder: StowTest, 2 items` (Chrome + Settings).
+4. **Shade:** the Apply notification can steal focus (`NotificationShade`). Dismiss it or treat System UI as skippable. A phone call mid-Apply will also blow the rename.
 
-## What is done and working
+## What is not done
 
-Planner, persistence, Review math, device gate, a11y service declaration, Shizuku reader (bonus path), last-resort pin shortcut.
-
-On-device we confirmed:
-
-- App launches.
-- Template chips, search, multi-select, Save.
-- Google template pre-fills Google apps.
-- **Apply target: yes** after the AutoTools HOME fix (`DeviceProfile.pickLauncherPackage`).
-- Accessibility can be turned on; Review shows `StowTest — create 2`.
-
-JVM tests: `.\gradlew.bat :app:testDebugUnitTest` is green.
-
-## What is broken (this is the work)
-
-**Native Apply does not create a Pixel folder.** Confirm on `StowTest` left the home screen unchanged. Result UI: `StowTest - failed` + Pin shortcut.
-
-Sequence we observed:
-
-1. First Confirm: HOME opened **“Select a Home app”** (Pixel vs AutoTools). Apply aborted. We set Pixel Launcher → Always.
-2. Second Confirm: Pixel Launcher came to front (good — “Home first” fix is in). After ~40s still **no `StowTest` folder**. Stow still reported failed.
-
-Likely remaining defects in `AccessibilityFolderApplier.kt` (final-review leftovers that were parked):
-
-1. **`openAppDrawer` is too loose.** After a swipe it treats *any* accessibility tree as success (`drawerOpen(svc) || nodesOf(svc) != null`). If All Apps never opened, `parkFromDrawer` searches the home tree and fails for drawer-only apps.
-2. **Park drop coordinates are guesses** (about 22–38% of screen) with folder-create hover dwell. A “successful” drawer drag may never land on the workspace.
-3. **Folder Creator path rarely sees a create UI** after Home. A normal Pixel workspace has no “Folder name” / “Create folder” until you enter Organizer. Gesture path has to do the real work.
-4. **Save/Confirm sit in the gesture-nav inset** (`y≈2860–2959` on 2992). ADB taps miss unless aimed at the *top* of the row. Fix padding so Save/Confirm sit above the nav bar.
-5. Shizuku `getCurrentWorkspace` still fails factory instantiation → Review is **Unverified** → merge detection off. Fine for v1 if create works.
-
-Apply entry: `StowViewModel.confirmApply` → `ApplyQueue` → `AccessibilityFolderApplier`.
-
-- CREATE: `folderCreator` then `gestureFallback`
-- MERGE: `mergeInto` only
-- It **Homes first**, then waits until `rootInActiveWindow` is `com.google.android.apps.nexuslauncher`
-- Do not `startActivity` Stow to stay in front during Apply
+- **MERGE** into an existing folder (Review `mergeInto`) — not proved.
+- **Medium / Google 71-app** plans — do not start with Google.
+- Gesture workspace pickup still dead. Leave it if Move-item keeps working.
+- Shizuku `getCurrentWorkspace` still fails factory instantiation. Review stays Unverified. Bonus only.
+- Save/Confirm sit near the gesture-nav inset. Tap the **top** of the row.
 
 ## Hard rules
 
-- No root, no `launcher.db`, no starting unexported launcher activities.
-- No `removeItem` / unpublished `moveItem`.
+- No root, no `launcher.db`, no starting unexported Folder Creator, no unpublished `moveItem`, no published `removeItem`.
 - Accessibility idle except during Apply.
 - Pin shortcut is last resort after native fail, never the default.
-- Pixel 10 Pro XL / launcher 17 / versionCode 907 is the only Apply target.
+- Daily-driver phone: tiny throwaway folders only. Leave the Taco Bell unnamed folder and dock Tools/Google/AI Box alone.
 
-## Definition of done (prove on the phone)
+## Suggested next (Build)
 
-1. Create a 2-app plan named **`Stow Test`** (or reuse `StowTest`).
-2. Confirm Apply with Accessibility on, Pixel Launcher default HOME.
-3. Home screen shows a **native Pixel folder** with that name containing those two apps (uiautomator dump or screenshot).
-4. User can delete that folder by hand.
-5. `.\gradlew.bat :app:testDebugUnitTest` still green.
-6. Push to `origin/main`.
+1. Make rename commit reliable inside Confirm (scrim tap, not Back). Re-prove: delete StowTest by hand, Confirm StowTest, home icon must say StowTest without a manual follow-up.
+2. Prove MERGE on a 2-app plan into an existing folder.
+3. Then a medium plan. Google 71 last.
+4. Keep Accessibility on across `install -r`. Dismiss the apply shade before folder gestures.
 
-Do **not** apply the 71-app Google plan while debugging.
+## Files
 
-## Suggested attack order
-
-1. `adb logcat` during one Confirm. Watch `AccessibilityFolderApplier` / queue outcomes. Dump UI after Home, after drawer swipe, after each drag.
-2. Tighten `openAppDrawer`: success only if All Apps is actually open (search field, A–Z list, not merely `nodesOf != null`).
-3. Park flow: long-press app in drawer → “Add to home” if that control exists; then drag on the workspace with **pickup long-press (~500ms) then hover dwell 450ms**. Sweep leftover workspace siblings into the folder; fail if they remain.
-4. Lift Save/Confirm above the gesture inset.
-5. Only then try MERGE into an existing folder.
-6. Shizuku workspace read is bonus; don’t block on the App Function factory bug.
-
-## Files that matter
-
-- `app/src/main/java/app/stow/apply/AccessibilityFolderApplier.kt` — the bug
-- `app/src/main/java/app/stow/apply/ApplyQueue.kt`
-- `app/src/main/java/app/stow/apply/MustangProfile.kt`
-- `app/src/main/java/app/stow/ui/StowViewModel.kt` — `confirmApply`
-- `app/src/main/java/app/stow/a11y/StowApplyService.kt`
-- `app/src/main/java/app/stow/planner/DeviceProfile.kt` — `pickLauncherPackage`
-- `app/src/test/java/app/stow/ApplyQueueTest.kt`
-
-## Product context
-
-Stow is the missing front door to Pixel’s own Folder Creator / Organizer. Templates use `ApplicationInfo.category` plus Google (`com.google.*` + Play/Chrome extra allowlist) and a shipped Finance package list. Collections-style grouping is those templates, not a Play widget clone.
-
-Owner: Laine / Laddy-D94. Phone is a daily driver — don’t wipe the home screen; use a tiny throwaway folder.
+- `app/src/main/java/app/stow/apply/AccessibilityFolderApplier.kt`
+- `app/src/main/java/app/stow/apply/NodeMatch.kt`
+- `app/src/main/java/app/stow/apply/ShellInput.kt`
+- `app/src/main/res/xml/accessibility_service.xml` (`flagRetrieveInteractiveWindows`)
+- `app/src/test/java/app/stow/NodeMatchTest.kt`
 
 ## The job in one line
 
-Make Confirm Apply create one real Pixel folder on this mustang, then push.
+Harden Confirm so the Pixel folder **keeps the plan name** without a manual scrim tap, then prove MERGE. CREATE is already real on this mustang.
