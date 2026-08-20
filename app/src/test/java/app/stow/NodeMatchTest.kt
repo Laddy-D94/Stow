@@ -176,4 +176,35 @@ class NodeMatchTest {
     fun searchWebAndMore_isDrawerSearch() {
         assertTrue(NodeMatch.isDrawerSearch(text = "Search web and more", desc = null, hint = "Search web and more"))
     }
+
+    @Test
+    fun moveItem_isMoveItem() {
+        assertTrue(NodeMatch.isMoveItem("Move item"))
+        assertTrue(NodeMatch.isMoveItem("Move Item"))
+        assertFalse(NodeMatch.isMoveItem("Move to home screen"))
+        assertFalse(NodeMatch.isMoveItem("Chrome"))
+        assertFalse(NodeMatch.isMoveItem(null))
+    }
+
+    @Test
+    fun createFolderWith_matchesOtherLabel() {
+        assertTrue(NodeMatch.isCreateFolderWith("Create folder with: Settings", "Settings"))
+        assertTrue(NodeMatch.isCreateFolderWith("Create folder with Settings", "Settings"))
+        assertTrue(NodeMatch.isCreateFolderWith("Create folder with: Chrome", "Chrome"))
+        assertFalse(NodeMatch.isCreateFolderWith("Create folder with: Chrome", "Settings"))
+        assertFalse(NodeMatch.isCreateFolderWith("Add to folder: StowTest", "Settings"))
+        assertFalse(NodeMatch.isCreateFolderWith(null, "Settings"))
+        assertFalse(NodeMatch.isCreateFolderWith("Create folder with: Settings", ""))
+    }
+
+    @Test
+    fun addToNamedFolder_rejectsUnnamedWithApp() {
+        assertTrue(NodeMatch.isAddToNamedFolder("Add to folder: StowTest", "StowTest"))
+        assertTrue(NodeMatch.isAddToNamedFolder("Add to folder: Bank", "Bank"))
+        assertFalse(NodeMatch.isAddToNamedFolder("Add to folder with Chrome", "StowTest"))
+        assertFalse(NodeMatch.isAddToNamedFolder("Add to folder with Settings", "Settings"))
+        assertFalse(NodeMatch.isAddToNamedFolder("Add to folder: Bank", "StowTest"))
+        assertFalse(NodeMatch.isAddToNamedFolder("Create folder with: Settings", "StowTest"))
+        assertFalse(NodeMatch.isAddToNamedFolder(null, "StowTest"))
+    }
 }

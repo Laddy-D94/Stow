@@ -101,4 +101,31 @@ object NodeMatch {
         searchNearTop: Boolean,
         hasAzIndex: Boolean,
     ): Boolean = hasSearch && (searchNearTop || hasAzIndex)
+
+    /** Pixel Launcher a11y action on a workspace icon. */
+    fun isMoveItem(text: String?): Boolean {
+        val t = text?.trim() ?: return false
+        return t.equals("Move item", ignoreCase = true)
+    }
+
+    /** Pixel: "Create folder with: Settings". */
+    fun isCreateFolderWith(text: String?, otherLabel: String): Boolean {
+        if (otherLabel.isBlank()) return false
+        val t = text?.trim()?.lowercase() ?: return false
+        if (!t.startsWith("create folder with")) return false
+        return otherLabel.lowercase() in t
+    }
+
+    /**
+     * Pixel: "Add to folder: StowTest".
+     * Rejects unnamed "Add to folder with Chrome".
+     */
+    fun isAddToNamedFolder(text: String?, folderName: String): Boolean {
+        if (folderName.isBlank()) return false
+        val t = text?.trim()?.lowercase() ?: return false
+        if (!t.startsWith("add to folder")) return false
+        val rest = t.removePrefix("add to folder").trimStart(':', ' ')
+        if (rest.startsWith("with")) return false
+        return folderName.lowercase() in rest
+    }
 }

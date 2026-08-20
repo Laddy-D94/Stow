@@ -60,6 +60,7 @@ class AccessibilityFolderApplier(
                 return@withContext false
             }
             if (apps.isEmpty()) return@withContext false
+            val beforeFolders = folderSignatures(svc)
             val pair = ensureTwoWorkspaceIcons(svc, apps)
             if (pair == null) {
                 Log.i(TAG, "gestureFallback: missing workspace icons")
@@ -71,40 +72,37 @@ class AccessibilityFolderApplier(
             }
             val from = center(pair.first) ?: return@withContext false
             val to = center(pair.second) ?: return@withContext false
-            repeat(6) {
-                if (launcherFocused(svc)) return@repeat
-                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                delay(200L)
-                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-                delay(250L)
-            }
-            Log.i(TAG, "gestureFallback: drag $from -> $to focused=${focusedPackage(svc)}")
-            if (!drag(svc, from, to, MustangProfile.hoverDwellMs)) {
-                Log.i(TAG, "gestureFallback: drag failed, retry")
-                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                delay(250L)
-                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-                delay(400L)
-                if (!drag(svc, from, to, MustangProfile.hoverDwellMs)) {
-                    Log.i(TAG, "gestureFallback: drag failed")
-                    return@withContext false
+            dismissShade(svc)
+            val labelA = labelOf(apps[0])
+            val labelB = labelOf(apps.getOrElse(1) { apps[0] })
+            logActions(pair.first, "workspace:$labelA")
+            logActions(pair.second, "workspace:$labelB")
+            Log.i(TAG, "gestureFallback: pair $from -> $to focused=${focusedPackage(svc)}")
+            val folded = createFolderByA11yMove(svc, pair.first, labelB) ||
+                createFolderByA11yMove(svc, pair.second, labelA)
+            if (!folded) {
+                if (!drag(svc, pair.first, pair.second, MustangProfile.hoverDwellMs)) {
+                    Log.i(TAG, "gestureFallback: drag failed, retry")
+                    svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                    delay(250L)
+                    svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                    delay(400L)
+                    dismissShade(svc)
+                    val retryPair = ensureTwoWorkspaceIcons(svc, apps) ?: return@withContext false
+                    if (!drag(svc, retryPair.first, retryPair.second, MustangProfile.hoverDwellMs)) {
+                        Log.i(TAG, "gestureFallback: drag failed")
+                        return@withContext false
+                    }
                 }
             }
-            delay(SETTLE_MS)
+            delay(FOLDER_SETTLE_MS)
             if (!launcherFocused(svc)) {
                 svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
                 delay(SETTLE_MS)
             }
-            if (!folderVisible(svc, planName) && !openAndNameFolder(svc, planName, to)) {
-                if (!ensureWorkspace(svc)) return@withContext false
-                val retry = ensureTwoWorkspaceIcons(svc, apps) ?: return@withContext false
-                val retryFrom = center(retry.first) ?: return@withContext false
-                val retryTo = center(retry.second) ?: return@withContext false
-                if (!drag(svc, retryFrom, retryTo, MustangProfile.hoverDwellMs)) return@withContext false
-                delay(SETTLE_MS)
-                if (!openAndNameFolder(svc, planName, retryTo)) return@withContext false
-            } else if (!folderNamed(svc, planName)) {
-                if (!openAndNameFolder(svc, planName, to)) return@withContext false
+            if (!nameCreatedFolder(svc, planName, beforeFolders, listOf(from, to))) {
+                Log.i(TAG, "gestureFallback: created folder not named $planName")
+                return@withContext false
             }
             if (!ensureWorkspace(svc)) return@withContext false
             val remaining = apps.drop(2)
@@ -366,9 +364,9 @@ class AccessibilityFolderApplier(
             folder = findFolder(infos.map { it.node }, planName) ?: return false
             icon = findWorkspaceIcon(infos, labelOf(app), excluding = folder, allAppsClosed = true) ?: return false
         }
-        val dest = center(folder) ?: return false
-        val from = center(icon) ?: return false
-        if (!drag(svc, from, dest, MustangProfile.hoverDwellMs)) return false
+        if (!addToFolderByA11yMove(svc, icon, planName) &&
+            !drag(svc, icon, folder, MustangProfile.hoverDwellMs)
+        ) return false
         delay(SETTLE_MS)
         return canGesture(svc)
     }
@@ -400,6 +398,47 @@ class AccessibilityFolderApplier(
         val named = setText(nameField, planName)
         if (!named) Log.i(TAG, "openAndNameFolder: SET_TEXT failed for $planName")
         return named
+    }
+
+    private suspend fun nameCreatedFolder(
+        svc: AccessibilityService,
+        planName: String,
+        beforeFolders: Set<String>,
+        anchors: List<Pair<Float, Float>>,
+    ): Boolean {
+        if (folderNamed(svc, planName)) return true
+        delay(SETTLE_MS)
+        if (folderNamed(svc, planName)) return true
+        val nodes = workspaceNodes(svc)
+        val created = findNewFolder(nodes, beforeFolders)
+            ?: anchors.firstNotNullOfOrNull { findFolderNear(nodes, it) }
+        if (created == null) {
+            Log.i(TAG, "nameCreatedFolder: no new folder before=$beforeFolders now=${folderSignatures(svc)}")
+            return false
+        }
+        Log.i(TAG, "nameCreatedFolder: renaming ${nodeDesc(created) ?: nodeText(created)} to $planName")
+        if (!click(created)) return false
+        delay(SETTLE_MS)
+        if (!canGesture(svc)) return false
+        var tree = nodesOf(svc) ?: return false
+        if (tree.none(::isNameFieldNode)) {
+            val title = findFolder(tree, planName) ?: created
+            if (!isNameFieldNode(title)) click(title)
+            delay(SETTLE_MS)
+            tree = nodesOf(svc) ?: return false
+        }
+        val nameField = tree.firstOrNull(::isNameFieldNode) ?: return false
+        val named = setText(nameField, planName)
+        Log.i(TAG, "nameCreatedFolder: SET_TEXT $planName -> $named")
+        if (!named) return false
+        // BACK cancels the Pixel rename. Tap the scrim above the first icon row.
+        val dm = svc.resources.displayMetrics
+        tap(svc, dm.widthPixels / 2f, 240f)
+        delay(FOLDER_SETTLE_MS)
+        if (folderNamed(svc, planName)) return true
+        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+        delay(SETTLE_MS)
+        return folderNamed(svc, planName) || folderVisible(svc, planName)
     }
 
     private suspend fun addRemaining(
@@ -440,15 +479,15 @@ class AccessibilityFolderApplier(
             repeat(6) {
                 val infos = workspaceInfos(svc)
                 val folder = findFolder(infos.map { it.node }, planName) ?: return false
-                val dest = center(folder) ?: return false
                 val parked = findWorkspaceIcon(
                     infos,
                     labelOf(app),
                     excluding = folder,
                     allAppsClosed = true,
                 ) ?: return@repeat
-                val from = center(parked) ?: return false
-                if (!drag(svc, from, dest, MustangProfile.hoverDwellMs)) return false
+                if (!addToFolderByA11yMove(svc, parked, planName) &&
+                    !drag(svc, parked, folder, MustangProfile.hoverDwellMs)
+                ) return false
                 delay(SETTLE_MS)
                 if (!canGesture(svc)) return false
             }
@@ -563,23 +602,132 @@ class AccessibilityFolderApplier(
         return ok
     }
 
+    private suspend fun dismissShade(svc: AccessibilityService) {
+        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+        delay(150L)
+        if (systemUiFocused(svc)) {
+            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            delay(150L)
+            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            delay(250L)
+        }
+    }
+
+    private suspend fun createFolderByA11yMove(
+        svc: AccessibilityService,
+        from: AccessibilityNodeInfo,
+        otherLabel: String,
+    ): Boolean {
+        val move = findLabeledAction(from, NodeMatch::isMoveItem)
+        if (move == null) {
+            Log.i(TAG, "a11yMove: no Move item for $otherLabel")
+            return false
+        }
+        if (!from.performAction(move.id)) {
+            Log.i(TAG, "a11yMove: Move item failed")
+            return false
+        }
+        delay(SETTLE_MS)
+        val drop = awaitMatchingNode(svc) { node ->
+            NodeMatch.isCreateFolderWith(nodeText(node), otherLabel) ||
+                NodeMatch.isCreateFolderWith(nodeDesc(node), otherLabel)
+        }
+        if (drop == null) {
+            Log.i(TAG, "a11yMove: no Create folder with $otherLabel")
+            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            delay(200L)
+            return false
+        }
+        val ok = click(drop) || drop.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        Log.i(TAG, "a11yMove: Create folder with $otherLabel -> $ok")
+        return ok
+    }
+
+    private suspend fun addToFolderByA11yMove(
+        svc: AccessibilityService,
+        from: AccessibilityNodeInfo,
+        folderName: String,
+    ): Boolean {
+        val move = findLabeledAction(from, NodeMatch::isMoveItem) ?: return false
+        if (!from.performAction(move.id)) return false
+        delay(SETTLE_MS)
+        val drop = awaitMatchingNode(svc) { node ->
+            NodeMatch.isAddToNamedFolder(nodeText(node), folderName) ||
+                NodeMatch.isAddToNamedFolder(nodeDesc(node), folderName)
+        }
+        if (drop == null) {
+            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            delay(200L)
+            return false
+        }
+        return click(drop) || drop.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    private suspend fun awaitMatchingNode(
+        svc: AccessibilityService,
+        pred: (AccessibilityNodeInfo) -> Boolean,
+    ): AccessibilityNodeInfo? {
+        repeat(MENU_POLLS) {
+            delay(MENU_POLL_MS)
+            val hit = nodesOfAllWindows(svc).firstOrNull { pred(it) && hasVisibleBounds(it) }
+            if (hit != null) return hit
+        }
+        return nodesOfAllWindows(svc).firstOrNull { pred(it) && hasVisibleBounds(it) }
+    }
+
     private suspend fun drag(
+        svc: AccessibilityService,
+        fromNode: AccessibilityNodeInfo,
+        toNode: AccessibilityNodeInfo,
+        dwellMs: Long,
+    ): Boolean {
+        if (!screenOn(svc)) return false
+        dismissShade(svc)
+        if (dragByA11yActions(fromNode, toNode)) return true
+        val from = center(fromNode) ?: return false
+        val to = center(toNode) ?: return false
+        if (ShellInput.dragAndDrop(from.first, from.second, to.first, to.second, dwellMs + 600L)) {
+            return true
+        }
+        return dragStroke(svc, from, to, dwellMs)
+    }
+
+    private suspend fun dragByA11yActions(
+        fromNode: AccessibilityNodeInfo,
+        toNode: AccessibilityNodeInfo,
+    ): Boolean {
+        val start = AccessibilityNodeInfo.AccessibilityAction.ACTION_DRAG_START
+        val drop = AccessibilityNodeInfo.AccessibilityAction.ACTION_DRAG_DROP
+        val cancel = AccessibilityNodeInfo.AccessibilityAction.ACTION_DRAG_CANCEL
+        if (!fromNode.performAction(start.id)) return false
+        delay(300L)
+        val dropped = toNode.performAction(drop.id)
+        if (!dropped) {
+            fromNode.performAction(cancel.id)
+        }
+        Log.i(TAG, "drag: ACTION_DRAG_START/DROP -> $dropped")
+        return dropped
+    }
+
+    /**
+     * One continuous stroke. Pixel workspace icons ignore this (returns true
+     * without pickup); kept as last resort. startDelay is not a hold.
+     */
+    private suspend fun dragStroke(
         svc: AccessibilityService,
         from: Pair<Float, Float>,
         to: Pair<Float, Float>,
         dwellMs: Long,
     ): Boolean {
         if (!screenOn(svc)) return false
-        val engageX = from.first + 24f
-        val engageY = from.second - 24f
         val path = Path().apply {
             moveTo(from.first, from.second)
-            lineTo(engageX, engageY)
             lineTo(to.first, to.second)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 550L, 1_200L)
+        val duration = (600L + dwellMs).coerceAtLeast(1_000L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, duration)
         val ok = dispatch(svc, stroke)
-        Log.i(TAG, "drag: single from=$from dest=$to -> $ok")
+        Log.i(TAG, "drag: stroke from=$from dest=$to dwell=$dwellMs -> $ok")
         return ok
     }
 
@@ -657,7 +805,8 @@ class AccessibilityFolderApplier(
         private const val LAUNCHER_WAIT_POLLS = 20
         private const val MENU_POLL_MS = 150L
         private const val MENU_POLLS = 8
-        private const val FOLDER_NEAR_PX = 140f
+        private const val FOLDER_NEAR_PX = 320f
+        private const val FOLDER_SETTLE_MS = 800L
         private val manageAppsLabels = listOf("Manage apps", "Add apps")
         private val allAppsLabels = listOf("All apps", "Apps")
 
@@ -820,6 +969,36 @@ class AccessibilityFolderApplier(
         ): AccessibilityNodeInfo? =
             nodes.firstOrNull { isFolderNode(it, planName) }
 
+        private fun folderSignature(node: AccessibilityNodeInfo): String {
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            return "${nodeDesc(node).orEmpty()}|${nodeText(node).orEmpty()}|$r"
+        }
+
+        private fun folderSignatures(svc: AccessibilityService): Set<String> =
+            workspaceNodes(svc).filter { isGenericFolderNode(it) && hasVisibleBounds(it) }
+                .map(::folderSignature)
+                .toSet()
+
+        private fun findNewFolder(
+            nodes: List<AccessibilityNodeInfo>,
+            before: Set<String>,
+        ): AccessibilityNodeInfo? {
+            val created = nodes.filter { node ->
+                isGenericFolderNode(node) &&
+                    hasVisibleBounds(node) &&
+                    folderSignature(node) !in before
+            }
+            return created.minByOrNull { node ->
+                val d = nodeDesc(node).orEmpty().lowercase()
+                when {
+                    "2 items" in d -> 0
+                    "unnamed" in d -> 1
+                    else -> 2
+                }
+            }
+        }
+
         private fun findFolderNear(
             nodes: List<AccessibilityNodeInfo>,
             drop: Pair<Float, Float>,
@@ -915,12 +1094,27 @@ class AccessibilityFolderApplier(
             return false
         }
 
+        private fun findLabeledAction(
+            node: AccessibilityNodeInfo,
+            pred: (String?) -> Boolean,
+        ): AccessibilityNodeInfo.AccessibilityAction? {
+            var n: AccessibilityNodeInfo? = node
+            var depth = 0
+            while (n != null && depth < 4) {
+                val action = n.actionList.firstOrNull { pred(it.label?.toString()) }
+                if (action != null) return action
+                n = n.parent
+                depth++
+            }
+            return null
+        }
+
         private fun logActions(node: AccessibilityNodeInfo, label: String) {
             var n: AccessibilityNodeInfo? = node
             var depth = 0
             while (n != null && depth < 4) {
                 val actions = n.actionList.joinToString { "${it.id}:${it.label}" }
-                Log.i(TAG, "parkFromDrawer: actions[$depth] $label $actions")
+                Log.i(TAG, "actions[$depth] $label $actions")
                 n = n.parent
                 depth++
             }
