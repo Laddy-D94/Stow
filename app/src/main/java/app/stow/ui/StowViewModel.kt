@@ -1,8 +1,10 @@
 package app.stow.ui
 
 import android.content.Context
+import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.stow.MainActivity
 import app.stow.a11y.StowApplyService
 import app.stow.apply.AccessibilityFolderApplier
 import app.stow.apply.ApplyCopy
@@ -15,7 +17,9 @@ import app.stow.model.FolderPlan
 import app.stow.model.LaunchableApp
 import app.stow.model.MergePolicy
 import app.stow.model.TemplateId
+import app.stow.model.WorkspaceFolder
 import app.stow.model.WorkspaceSnapshot
+import app.stow.workspace.LabelPackages
 import app.stow.persist.PlanStore
 import app.stow.planner.AppFilter
 import app.stow.planner.AppQuery
@@ -31,6 +35,7 @@ import app.stow.planner.PlanValidator
 import app.stow.privilege.PrivilegeSnapshot
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -248,9 +253,14 @@ class StowViewModel(
 
     fun prepareReview() {
         viewModelScope.launch {
-            snapshot = withContext(Dispatchers.IO) { snapshotProvider() }
             val state = _ui.value
             val queued = state.queueIds.mapNotNull { id -> state.plans.find { it.id == id } }
+            snapshot = withContext(Dispatchers.IO) { snapshotProvider() }
+            if (snapshot?.verified != true) {
+                snapshot = a11ySnapshot(queued, state.catalog)
+            }
+            bringStowFront()
+            delay(300L)
             val installed = state.catalog.map { it.component }.toSet()
             val review = ReviewPrep.prepare(queued, installed, snapshot)
             _ui.update {
@@ -264,6 +274,38 @@ class StowViewModel(
                 )
             }
         }
+    }
+
+    private suspend fun a11ySnapshot(
+        queued: List<FolderPlan>,
+        catalog: List<LaunchableApp>,
+    ): WorkspaceSnapshot {
+        if (StowApplyService.instance == null) return WorkspaceSnapshot.unverified()
+        val small = queued.filter { it.apps.isNotEmpty() && it.apps.size <= 20 }
+        if (small.isEmpty()) return WorkspaceSnapshot.unverified()
+        val driver = AccessibilityFolderApplier(
+            service = { StowApplyService.instance },
+            snapshot = snapshotProvider,
+            labelOf = { ref -> catalog.find { it.component == ref }?.label ?: ref.packageName },
+        )
+        val folders = small.mapNotNull { plan ->
+            val labels = driver.readNamedFolder(plan.name)
+            val packages = LabelPackages.packagesFor(labels, catalog)
+            if (packages.isEmpty()) null else WorkspaceFolder(plan.name, packages)
+        }
+        if (folders.isEmpty()) return WorkspaceSnapshot.unverified()
+        return WorkspaceSnapshot(
+            folders = folders,
+            homePackages = folders.flatMap { it.packages }.toSet(),
+            verified = true,
+        )
+    }
+
+    private fun bringStowFront() {
+        val intent = Intent(appContext, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        }
+        appContext.startActivity(intent)
     }
 
     fun confirmApply() {

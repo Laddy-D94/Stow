@@ -117,6 +117,14 @@ class AccessibilityFolderApplier(
             return@withContext sweepParkedIcons(svc, planName, apps)
         }
 
+    suspend fun readNamedFolder(planName: String): Set<String> =
+        withContext(Dispatchers.Main) {
+            val svc = service() ?: return@withContext emptySet()
+            if (!screenOn(svc)) return@withContext emptySet()
+            if (!ensureWorkspace(svc)) return@withContext emptySet()
+            folderMemberLabels(svc, planName)
+        }
+
     override suspend fun mergeInto(planName: String, apps: List<ComponentRef>): Boolean =
         withContext(Dispatchers.Main) {
             val svc = service() ?: return@withContext false
