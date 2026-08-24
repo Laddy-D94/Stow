@@ -53,6 +53,27 @@ object NodeMatch {
         return id.endsWith(":id/workspace") || id.endsWith(":id/hotseat")
     }
 
+    /**
+     * Pixel hotseat/dock sits in the bottom ~18% of the screen.
+     * View IDs are often missing, so use bounds vs screen height.
+     */
+    fun isDockBand(bottom: Int, screenHeight: Int): Boolean {
+        if (screenHeight <= 0 || bottom <= 0) return false
+        return bottom >= screenHeight * 82 / 100
+    }
+
+    fun iconsFarEnough(
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        minPx: Int = 240,
+    ): Boolean {
+        val dx = x1 - x2
+        val dy = y1 - y2
+        return dx * dx + dy * dy >= minPx * minPx
+    }
+
     /** Pixel folder content-desc looks like "Folder: StowTest, 2 items". */
     fun isNamedFolder(desc: String?, name: String): Boolean {
         if (desc.isNullOrBlank() || name.isBlank()) return false

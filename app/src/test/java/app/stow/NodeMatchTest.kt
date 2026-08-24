@@ -165,6 +165,23 @@ class NodeMatchTest {
     }
 
     @Test
+    fun createPair_mustBeFarApart() {
+        assertTrue(NodeMatch.iconsFarEnough(100f, 100f, 500f, 100f, minPx = 240))
+        assertFalse(NodeMatch.iconsFarEnough(926.5f, 778.5f, 937.5f, 778.5f, minPx = 240))
+        assertFalse(NodeMatch.iconsFarEnough(0f, 0f, 10f, 10f, minPx = 240))
+    }
+
+    @Test
+    fun dockBand_isBelowWorkspaceGrid() {
+        // mustang 1344x2992: dock Google [824,2103] wait no — dock row ~2565-2717.
+        assertTrue(NodeMatch.isDockBand(bottom = 2717, screenHeight = 2992))
+        assertTrue(NodeMatch.isDockBand(bottom = 2936, screenHeight = 2992))
+        assertFalse(NodeMatch.isDockBand(bottom = 2065, screenHeight = 2992))
+        assertFalse(NodeMatch.isDockBand(bottom = 1319, screenHeight = 2992))
+        assertFalse(NodeMatch.isDockBand(bottom = 2717, screenHeight = 0))
+    }
+
+    @Test
     fun pixelFolderDesc_isNamedFolder() {
         assertTrue(NodeMatch.isNamedFolder("Folder: StowTest, 2 items", "StowTest"))
         assertTrue(NodeMatch.isNamedFolder("Folder: StowTest", "StowTest"))
