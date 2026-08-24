@@ -62,6 +62,34 @@ object NodeMatch {
         return bottom >= screenHeight * 82 / 100
     }
 
+    /**
+     * Rank a just-created Pixel folder for rename. Null = skip
+     * (dock-band or not a folder). Prefer "2 items", then unnamed.
+     * Dock icons are never CREATE-pair members and never rename targets.
+     */
+    fun createdWorkspaceFolderRank(
+        desc: String?,
+        text: String?,
+        bottom: Int,
+        screenHeight: Int,
+    ): Int? {
+        if (isDockBand(bottom, screenHeight)) return null
+        if (!isGenericFolder(text, desc)) return null
+        val blob = listOf(text, desc).mapNotNull { it }.joinToString(" ").lowercase()
+        return when {
+            "2 items" in blob -> 0
+            "unnamed" in blob -> 1
+            else -> 2
+        }
+    }
+
+    /**
+     * After Move-item / Create-folder, Pixel can strip the workspace
+     * a11y tree so only dock folders remain. Rename must wait.
+     */
+    fun workspaceFolderVisible(folderBottoms: List<Int>, screenHeight: Int): Boolean =
+        folderBottoms.any { !isDockBand(it, screenHeight) }
+
     fun iconsFarEnough(
         x1: Float,
         y1: Float,

@@ -182,6 +182,84 @@ class NodeMatchTest {
     }
 
     @Test
+    fun createdWorkspaceFolder_skipsDockAndPrefersTwoItems() {
+        val h = 2992
+        // Leftover dock Tools 2-item must never be a rename target.
+        assertEquals(
+            null,
+            NodeMatch.createdWorkspaceFolderRank(
+                desc = "Folder: Tools, 2 items",
+                text = null,
+                bottom = 2717,
+                screenHeight = h,
+            ),
+        )
+        assertEquals(
+            null,
+            NodeMatch.createdWorkspaceFolderRank(
+                desc = "Folder: AI Box, 4 or more items",
+                text = null,
+                bottom = 2936,
+                screenHeight = h,
+            ),
+        )
+        assertEquals(
+            0,
+            NodeMatch.createdWorkspaceFolderRank(
+                desc = "Folder: Unnamed folder, 2 items",
+                text = null,
+                bottom = 1319,
+                screenHeight = h,
+            ),
+        )
+        assertEquals(
+            0,
+            NodeMatch.createdWorkspaceFolderRank(
+                desc = "Folder: Tools, 2 items",
+                text = null,
+                bottom = 1319,
+                screenHeight = h,
+            ),
+        )
+        assertEquals(
+            1,
+            NodeMatch.createdWorkspaceFolderRank(
+                desc = "Folder: Unnamed folder",
+                text = null,
+                bottom = 1319,
+                screenHeight = h,
+            ),
+        )
+        assertEquals(
+            2,
+            NodeMatch.createdWorkspaceFolderRank(
+                desc = "Folder: Google, 4 or more items",
+                text = null,
+                bottom = 2065,
+                screenHeight = h,
+            ),
+        )
+        assertEquals(
+            null,
+            NodeMatch.createdWorkspaceFolderRank(
+                desc = "Chrome",
+                text = null,
+                bottom = 1319,
+                screenHeight = h,
+            ),
+        )
+    }
+
+    @Test
+    fun workspaceFolderVisible_falseWhenOnlyDock() {
+        val h = 2992
+        assertFalse(NodeMatch.workspaceFolderVisible(listOf(2717, 2936), h))
+        assertTrue(NodeMatch.workspaceFolderVisible(listOf(2717, 1319), h))
+        assertTrue(NodeMatch.workspaceFolderVisible(listOf(1319), h))
+        assertFalse(NodeMatch.workspaceFolderVisible(emptyList(), h))
+    }
+
+    @Test
     fun pixelFolderDesc_isNamedFolder() {
         assertTrue(NodeMatch.isNamedFolder("Folder: StowTest, 2 items", "StowTest"))
         assertTrue(NodeMatch.isNamedFolder("Folder: StowTest", "StowTest"))

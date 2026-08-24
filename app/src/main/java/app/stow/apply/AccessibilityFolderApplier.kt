@@ -456,9 +456,10 @@ class AccessibilityFolderApplier(
         planName: String,
         drop: Pair<Float, Float>,
     ): Boolean {
+        val h = svc.resources.displayMetrics.heightPixels
         var nodes = workspaceNodes(svc)
         if (nodes.none(::isNameFieldNode)) {
-            val folder = findFolder(nodes, planName) ?: findFolderNear(nodes, drop)
+            val folder = findFolder(nodes, planName, h) ?: findFolderNear(nodes, drop, h)
             if (folder == null) {
                 Log.i(TAG, "openAndNameFolder: no folder near drop=$drop")
                 return false
@@ -469,7 +470,7 @@ class AccessibilityFolderApplier(
             nodes = nodesOf(svc) ?: return false
         }
         if (nodes.none(::isNameFieldNode)) {
-            val title = findFolder(nodes, planName) ?: findFolderNear(nodes, drop)
+            val title = findFolder(nodes, planName, h) ?: findFolderNear(nodes, drop, h)
             if (title != null && !isNameFieldNode(title)) click(title)
             delay(SETTLE_MS)
             nodes = nodesOf(svc) ?: return false
@@ -491,16 +492,12 @@ class AccessibilityFolderApplier(
         beforeFolders: Set<String>,
         anchors: List<Pair<Float, Float>>,
     ): Boolean {
-        if (folderNamed(svc, planName)) return true
-        delay(SETTLE_MS)
-        if (folderNamed(svc, planName)) return true
-        val nodes = workspaceNodes(svc)
-        val created = findNewFolder(nodes, beforeFolders)
-            ?: anchors.firstNotNullOfOrNull { findFolderNear(nodes, it) }
+        val created = awaitCreatedWorkspaceFolder(svc, planName, beforeFolders, anchors)
         if (created == null) {
             Log.i(TAG, "nameCreatedFolder: no new folder before=$beforeFolders now=${folderSignatures(svc)}")
             return false
         }
+        if (folderNamed(svc, planName)) return true
         Log.i(TAG, "nameCreatedFolder: renaming ${nodeDesc(created) ?: nodeText(created)} to $planName")
         if (!click(created)) return false
         delay(SETTLE_MS)
@@ -521,6 +518,46 @@ class AccessibilityFolderApplier(
         Log.i(TAG, "nameCreatedFolder: SET_TEXT $planName -> $named")
         if (!named) return false
         return commitFolderRename(svc, planName, nameField)
+    }
+
+    /**
+     * After CREATE, Pixel often exposes a stripped a11y tree (dock only).
+     * Poll until a workspace (non-dock) folder appears. HOME refreshes
+     * the tree; never Back — Back cancels rename.
+     */
+    private suspend fun awaitCreatedWorkspaceFolder(
+        svc: AccessibilityService,
+        planName: String,
+        beforeFolders: Set<String>,
+        anchors: List<Pair<Float, Float>>,
+    ): AccessibilityNodeInfo? {
+        val h = svc.resources.displayMetrics.heightPixels
+        repeat(CREATED_FOLDER_POLLS) { attempt ->
+            if (folderNamed(svc, planName)) {
+                return findFolder(workspaceNodes(svc), planName, h)
+            }
+            val nodes = workspaceNodes(svc)
+            val created = findNewFolder(nodes, beforeFolders, h)
+                ?: anchors.firstNotNullOfOrNull { findFolderNear(nodes, it, h) }
+            if (created != null) return created
+            val bottoms = nodes.filter { isGenericFolderNode(it) && hasVisibleBounds(it) }.map { node ->
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                r.bottom
+            }
+            val stripped = !NodeMatch.workspaceFolderVisible(bottoms, h)
+            Log.i(
+                TAG,
+                "nameCreatedFolder: waiting attempt=$attempt stripped=$stripped now=${folderSignatures(svc)}",
+            )
+            if (stripped && attempt > 0) {
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                delay(SETTLE_MS)
+            } else {
+                delay(CREATED_FOLDER_POLL_MS)
+            }
+        }
+        return null
     }
 
     /**
@@ -1116,6 +1153,8 @@ class AccessibilityFolderApplier(
         private const val MENU_POLLS = 8
         private const val FOLDER_NEAR_PX = 320f
         private const val FOLDER_SETTLE_MS = 800L
+        private const val CREATED_FOLDER_POLL_MS = 350L
+        private const val CREATED_FOLDER_POLLS = 10
         private val manageAppsLabels = listOf("Manage apps", "Add apps")
         private val allAppsLabels = listOf("All apps", "Apps")
 
@@ -1301,27 +1340,35 @@ class AccessibilityFolderApplier(
         private fun findNewFolder(
             nodes: List<AccessibilityNodeInfo>,
             before: Set<String>,
+            screenHeight: Int,
         ): AccessibilityNodeInfo? {
-            val created = nodes.filter { node ->
-                isGenericFolderNode(node) &&
-                    hasVisibleBounds(node) &&
-                    folderSignature(node) !in before
-            }
-            return created.minByOrNull { node ->
-                val d = nodeDesc(node).orEmpty().lowercase()
-                when {
-                    "2 items" in d -> 0
-                    "unnamed" in d -> 1
-                    else -> 2
-                }
-            }
+            return nodes.mapNotNull { node ->
+                if (!isGenericFolderNode(node) || !hasVisibleBounds(node)) return@mapNotNull null
+                if (folderSignature(node) in before) return@mapNotNull null
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                val rank = NodeMatch.createdWorkspaceFolderRank(
+                    desc = nodeDesc(node),
+                    text = nodeText(node),
+                    bottom = r.bottom,
+                    screenHeight = screenHeight,
+                ) ?: return@mapNotNull null
+                node to rank
+            }.minByOrNull { it.second }?.first
         }
 
         private fun findFolderNear(
             nodes: List<AccessibilityNodeInfo>,
             drop: Pair<Float, Float>,
+            screenHeight: Int = 0,
         ): AccessibilityNodeInfo? {
-            val folders = nodes.filter { isGenericFolderNode(it) && hasVisibleBounds(it) }
+            val folders = nodes.filter { node ->
+                if (!isGenericFolderNode(node) || !hasVisibleBounds(node)) return@filter false
+                if (screenHeight <= 0) return@filter true
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                !NodeMatch.isDockBand(r.bottom, screenHeight)
+            }
             return folders.minByOrNull { node ->
                 val c = center(node) ?: return@minByOrNull Float.MAX_VALUE
                 val dx = c.first - drop.first
