@@ -1,6 +1,6 @@
 # Handoff: Stow — Camera restored; do not Apply Google 71
 
-CREATE/rename/MERGE/StowMed are still proved. Google 71 **failed** on this daily driver. Do not retry 71 until CREATE+rename is reliable **off the dock**.
+CREATE/rename/MERGE/StowMed are still proved. **2026-08-24 tiny Confirm:** StowPing CREATE+rename (Clock+Calculator) succeeded on mustang at c7196c8. Google 71 **failed** earlier. Do not retry 71 yet.
 
 **Camera is back on the dock (human restored 2026-08-24).** That human blocker is cleared. Still do **not** Apply Google 71. Still do **not** adb-apply a 71 plan.
 
@@ -13,7 +13,7 @@ CREATE/rename/MERGE/StowMed are still proved. Google 71 **failed** on this daily
 | Branch | `main` |
 | Spec | `docs/superpowers/specs/2026-08-19-stow-design.md` |
 
-Saved plans: **Google Apps** (71, renamed from Google so we do not merge into the workspace **Google** folder), **StowTest** (3), **StowPing** (0), **StowMed** (6).
+Saved plans: **Google Apps** (71), **StowTest** (3), **StowPing** (2, created on home), **StowMed** (6).
 
 Stow #1 was an OPEN DRAFT PR based on `430714b`. Local only has `main`. `gh` is not authed here — do not merge that PR if you find it.
 
@@ -32,17 +32,17 @@ Stow #1 was an OPEN DRAFT PR based on `430714b`. Local only has `main`. `gh` is 
 - `addRemaining` / `mergeInto` skip apps that will not park instead of aborting the whole plan.
 - `nameCreatedFolder` now polls until a **workspace** (non-dock) folder appears. If the a11y tree is stripped to dock-only, it waits, then HOME+refresh. Dock Tools/AI Box is never a rename target. Name commit is still IME Done / scrim tap — **never Back**.
 
-## Proved (unchanged)
+## Proved
 
-StowTest 3, StowMed 6, IME Done rename, TalkBack notification `Add to <name> folder`.
+StowTest 3, StowMed 6, StowPing 2 (CREATE+rename 2026-08-24, IME Done, label stuck). TalkBack Add to <name> folder.
 
-## Next device step (tiny only)
+## Next device step
 
-Do **not** run Google 71 Apply. Device proof, if anyone touches the phone, is only a **TINY off-dock CREATE+rename** (StowTest, or 2 non-dock workspace apps). Then MERGE, then medium. Not 71.
+Tiny off-dock CREATE+rename is **done** (StowPing). Next is **MERGE** into an existing folder (StowTest or StowPing), then a medium plan. Do **not** Apply Google 71.
 
 ## Resume (next agent)
 
-Camera is on the dock — no longer blocking. Work on `main` from this HANDOFF. Sideload current build if needed. Confirm CREATE+rename **off the dock** with StowTest or two non-dock apps. Then MERGE, then medium. Do not Apply Google 71. No root, no `launcher.db`, no unpublished `moveItem`, no `removeItem`.
+Camera is on the dock. Tiny CREATE+rename proved 2026-08-24. Local main at c7196c8 (ahead of origin; do not push unless Laine asked). Next: MERGE confirm. Then medium. Do not Apply Google 71. No root, no launcher.db, no unpublished moveItem, no removeItem.
 
 ## Hard rules
 
