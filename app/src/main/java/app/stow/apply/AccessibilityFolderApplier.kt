@@ -75,19 +75,19 @@ class AccessibilityFolderApplier(
                 Log.i(TAG, "gestureFallback: cannot gesture")
                 return@withContext false
             }
-            val from = center(pair.first) ?: return@withContext false
-            val to = center(pair.second) ?: return@withContext false
+            var pairApps = listOf(pair.appA, pair.appB)
+            val from = center(pair.nodeA) ?: return@withContext false
+            val to = center(pair.nodeB) ?: return@withContext false
             dismissShade(svc)
-            val labelA = nodeText(pair.first) ?: nodeDesc(pair.first) ?: labelOf(apps[0])
-            val labelB = nodeText(pair.second) ?: nodeDesc(pair.second)
-                ?: labelOf(apps.getOrElse(1) { apps[0] })
-            logActions(pair.first, "workspace:$labelA")
-            logActions(pair.second, "workspace:$labelB")
+            val labelA = nodeText(pair.nodeA) ?: nodeDesc(pair.nodeA) ?: labelOf(pair.appA)
+            val labelB = nodeText(pair.nodeB) ?: nodeDesc(pair.nodeB) ?: labelOf(pair.appB)
+            logActions(pair.nodeA, "workspace:$labelA")
+            logActions(pair.nodeB, "workspace:$labelB")
             Log.i(TAG, "gestureFallback: pair $from -> $to focused=${focusedPackage(svc)}")
-            val folded = createFolderByA11yMove(svc, pair.first, labelB) ||
-                createFolderByA11yMove(svc, pair.second, labelA)
+            val folded = createFolderByA11yMove(svc, pair.nodeA, labelB) ||
+                createFolderByA11yMove(svc, pair.nodeB, labelA)
             if (!folded) {
-                if (!drag(svc, pair.first, pair.second, MustangProfile.hoverDwellMs)) {
+                if (!drag(svc, pair.nodeA, pair.nodeB, MustangProfile.hoverDwellMs)) {
                     Log.i(TAG, "gestureFallback: drag failed, retry")
                     svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
                     delay(250L)
@@ -95,7 +95,8 @@ class AccessibilityFolderApplier(
                     delay(400L)
                     dismissShade(svc)
                     val retryPair = ensureTwoWorkspaceIcons(svc, apps) ?: return@withContext false
-                    if (!drag(svc, retryPair.first, retryPair.second, MustangProfile.hoverDwellMs)) {
+                    pairApps = listOf(retryPair.appA, retryPair.appB)
+                    if (!drag(svc, retryPair.nodeA, retryPair.nodeB, MustangProfile.hoverDwellMs)) {
                         Log.i(TAG, "gestureFallback: drag failed")
                         return@withContext false
                     }
@@ -111,7 +112,9 @@ class AccessibilityFolderApplier(
                 return@withContext false
             }
             if (!ensureWorkspace(svc)) return@withContext false
-            val remaining = apps.drop(2)
+            // The pair may be any two plan apps (dock/park/spacing skips), so
+            // "remaining" is the plan minus the pair, never apps.drop(2).
+            val remaining = apps.filter { it !in pairApps }
             if (remaining.isNotEmpty() && !addRemaining(svc, planName, remaining)) {
                 return@withContext false
             }
@@ -140,9 +143,13 @@ class AccessibilityFolderApplier(
             if (missing.isEmpty()) return@withContext true
             if (addViaManageApps(svc, planName, missing)) return@withContext true
             if (!ensureWorkspace(svc)) return@withContext false
+            // Manage apps may have added a subset before failing; do not
+            // park duplicates for apps that are already inside now.
+            val inFolder = folderMemberLabels(svc, planName)
+            val stillMissing = missing.filter { labelOf(it) !in inFolder }
             var added = 0
             var skipped = 0
-            for (app in missing) {
+            for (app in stillMissing) {
                 if (dragAppIntoFolder(svc, planName, app)) {
                     added++
                 } else {
@@ -200,11 +207,18 @@ class AccessibilityFolderApplier(
         return ok
     }
 
+    private data class CreatePair(
+        val nodeA: AccessibilityNodeInfo,
+        val nodeB: AccessibilityNodeInfo,
+        val appA: ComponentRef,
+        val appB: ComponentRef,
+    )
+
     private suspend fun ensureTwoWorkspaceIcons(
         svc: AccessibilityService,
         apps: List<ComponentRef>,
-    ): Pair<AccessibilityNodeInfo, AccessibilityNodeInfo>? {
-        val found = mutableListOf<AccessibilityNodeInfo>()
+    ): CreatePair? {
+        val found = mutableListOf<Pair<AccessibilityNodeInfo, ComponentRef>>()
         val used = mutableSetOf<String>()
         for (app in apps) {
             if (found.size >= 2) break
@@ -216,14 +230,14 @@ class AccessibilityFolderApplier(
             val existing = findWorkspaceIcon(
                 tree,
                 label,
-                excluding = found.getOrNull(0),
+                excluding = found.getOrNull(0)?.first,
                 allAppsClosed = true,
                 skipDock = true,
                 screenHeight = h,
             )
             if (existing != null) {
                 if (farFromFound(found, existing)) {
-                    found += existing
+                    found += existing to app
                 } else {
                     Log.i(TAG, "ensureTwo: skip $label too close to pair")
                 }
@@ -237,13 +251,13 @@ class AccessibilityFolderApplier(
             val parked = findWorkspaceIcon(
                 workspaceInfos(svc),
                 label,
-                excluding = found.getOrNull(0),
+                excluding = found.getOrNull(0)?.first,
                 allAppsClosed = true,
                 skipDock = true,
                 screenHeight = h,
             )
             if (parked != null && farFromFound(found, parked)) {
-                found += parked
+                found += parked to app
             } else {
                 Log.i(TAG, "ensureTwo: skip $label not on workspace after park")
             }
@@ -252,15 +266,20 @@ class AccessibilityFolderApplier(
             Log.i(TAG, "ensureTwo: only ${found.size} workspace icons")
             return null
         }
-        return found[0] to found[1]
+        return CreatePair(
+            nodeA = found[0].first,
+            nodeB = found[1].first,
+            appA = found[0].second,
+            appB = found[1].second,
+        )
     }
 
     private fun farFromFound(
-        found: List<AccessibilityNodeInfo>,
+        found: List<Pair<AccessibilityNodeInfo, ComponentRef>>,
         candidate: AccessibilityNodeInfo,
     ): Boolean {
         val c = center(candidate) ?: return false
-        return found.all { other ->
+        return found.all { (other, _) ->
             val o = center(other) ?: return@all false
             NodeMatch.iconsFarEnough(c.first, c.second, o.first, o.second)
         }
@@ -451,40 +470,12 @@ class AccessibilityFolderApplier(
         return false
     }
 
-    private suspend fun openAndNameFolder(
-        svc: AccessibilityService,
-        planName: String,
-        drop: Pair<Float, Float>,
-    ): Boolean {
-        var nodes = workspaceNodes(svc)
-        if (nodes.none(::isNameFieldNode)) {
-            val folder = findFolder(nodes, planName) ?: findFolderNear(nodes, drop)
-            if (folder == null) {
-                Log.i(TAG, "openAndNameFolder: no folder near drop=$drop")
-                return false
-            }
-            if (!click(folder)) return false
-            delay(SETTLE_MS)
-            if (!canGesture(svc)) return false
-            nodes = nodesOf(svc) ?: return false
-        }
-        if (nodes.none(::isNameFieldNode)) {
-            val title = findFolder(nodes, planName) ?: findFolderNear(nodes, drop)
-            if (title != null && !isNameFieldNode(title)) click(title)
-            delay(SETTLE_MS)
-            nodes = nodesOf(svc) ?: return false
-        }
-        val nameField = nodes.firstOrNull(::isNameFieldNode) ?: return false
-        if (!nameField.isFocused) {
-            click(nameField)
-            delay(SETTLE_MS)
-        }
-        val named = setText(nameField, planName)
-        if (!named) Log.i(TAG, "openAndNameFolder: SET_TEXT failed for $planName")
-        if (!named) return false
-        return commitFolderRename(svc, planName, nameField)
-    }
-
+    /**
+     * The a11y tree right after a CREATE drop can be stripped down to the
+     * dock for a moment (Google 71 saw `now=` with only dock Tools/AI Box).
+     * Poll for the new folder instead of failing on the first read, and
+     * rename through an already-open sheet if Pixel auto-opened it.
+     */
     private suspend fun nameCreatedFolder(
         svc: AccessibilityService,
         planName: String,
@@ -492,23 +483,40 @@ class AccessibilityFolderApplier(
         anchors: List<Pair<Float, Float>>,
     ): Boolean {
         if (folderNamed(svc, planName)) return true
-        delay(SETTLE_MS)
-        if (folderNamed(svc, planName)) return true
-        val nodes = workspaceNodes(svc)
-        val created = findNewFolder(nodes, beforeFolders)
-            ?: anchors.firstNotNullOfOrNull { findFolderNear(nodes, it) }
-        if (created == null) {
+        val h = svc.resources.displayMetrics.heightPixels
+        var created: AccessibilityNodeInfo? = null
+        var sheetOpen = false
+        var attempt = 0
+        while (created == null && !sheetOpen && attempt < NEW_FOLDER_POLLS) {
+            delay(SETTLE_MS)
+            if (folderNamed(svc, planName)) return true
+            val nodes = workspaceNodes(svc)
+            if (nodes.any(::isNameFieldNode)) {
+                sheetOpen = true
+                break
+            }
+            created = findNewFolder(nodes, beforeFolders, h)
+                ?: anchors.firstNotNullOfOrNull { findFolderNear(nodes, it, h) }
+            if (created == null) {
+                Log.i(TAG, "nameCreatedFolder: no new folder attempt=$attempt now=${folderSignatures(svc)}")
+            }
+            attempt++
+        }
+        if (!sheetOpen && created == null) {
             Log.i(TAG, "nameCreatedFolder: no new folder before=$beforeFolders now=${folderSignatures(svc)}")
             return false
         }
-        Log.i(TAG, "nameCreatedFolder: renaming ${nodeDesc(created) ?: nodeText(created)} to $planName")
-        if (!click(created)) return false
-        delay(SETTLE_MS)
+        if (!sheetOpen) {
+            val target = created ?: return false
+            Log.i(TAG, "nameCreatedFolder: renaming ${nodeDesc(target) ?: nodeText(target)} to $planName")
+            if (!click(target)) return false
+            delay(SETTLE_MS)
+        }
         if (!canGesture(svc)) return false
         var tree = nodesOf(svc) ?: return false
         if (tree.none(::isNameFieldNode)) {
             val title = findFolder(tree, planName) ?: created
-            if (!isNameFieldNode(title)) click(title)
+            if (title != null && !isNameFieldNode(title)) click(title)
             delay(SETTLE_MS)
             tree = nodesOf(svc) ?: return false
         }
@@ -621,22 +629,20 @@ class AccessibilityFolderApplier(
     ): Boolean {
         val open = nodesOf(svc) ?: return false
         val manage = open.firstOrNull(::isManageAppsNode)
+        var leftovers = remaining
         if (manage != null) {
-            if (!click(manage)) return false
-            delay(SETTLE_MS)
-            for (app in remaining) {
-                val tree = nodesOf(svc) ?: return false
-                val checkable = findCheckable(tree, labelOf(app)) ?: return false
-                if (!checkable.isChecked && !click(checkable)) return false
+            val checked = checklistApps(svc, manage, remaining)
+            if (checked != null) {
+                leftovers = remaining.filter { labelOf(it) !in checked }
+                if (leftovers.isEmpty()) return true
+                Log.i(TAG, "addRemaining: checklist missed ${leftovers.map(labelOf)}")
             }
-            val add = nodesOf(svc)?.firstOrNull(::isAddNode) ?: return false
-            return click(add)
         }
         if (!allowDragFallback) return false
         if (!ensureWorkspace(svc)) return false
         var added = 0
         var skipped = 0
-        for (app in remaining) {
+        for (app in leftovers) {
             if (dragAppIntoFolder(svc, planName, app)) {
                 added++
             } else {
@@ -646,6 +652,39 @@ class AccessibilityFolderApplier(
         }
         Log.i(TAG, "addRemaining: added=$added skipped=$skipped folder=${folderNamed(svc, planName)}")
         return folderNamed(svc, planName)
+    }
+
+    /**
+     * Check every findable app in the Manage apps sheet and commit with Add.
+     * Apps missing from the checklist are skipped, not fatal; the caller
+     * drags the leftovers in. Returns null if the sheet itself failed.
+     */
+    private suspend fun checklistApps(
+        svc: AccessibilityService,
+        manage: AccessibilityNodeInfo,
+        remaining: List<ComponentRef>,
+    ): Set<String>? {
+        if (!click(manage)) return null
+        delay(SETTLE_MS)
+        val checked = mutableSetOf<String>()
+        for (app in remaining) {
+            val label = labelOf(app)
+            val tree = nodesOf(svc) ?: return null
+            val checkable = findCheckable(tree, label)
+            if (checkable == null) {
+                Log.i(TAG, "checklistApps: no checkable for $label")
+                continue
+            }
+            if (checkable.isChecked || click(checkable)) {
+                checked += label
+            } else {
+                Log.i(TAG, "checklistApps: cannot check $label")
+            }
+        }
+        val add = nodesOf(svc)?.firstOrNull(::isAddNode) ?: return null
+        if (!click(add)) return null
+        delay(SETTLE_MS)
+        return checked
     }
 
     private suspend fun sweepParkedIcons(
@@ -1116,6 +1155,7 @@ class AccessibilityFolderApplier(
         private const val MENU_POLLS = 8
         private const val FOLDER_NEAR_PX = 320f
         private const val FOLDER_SETTLE_MS = 800L
+        private const val NEW_FOLDER_POLLS = 5
         private val manageAppsLabels = listOf("Manage apps", "Add apps")
         private val allAppsLabels = listOf("All apps", "Apps")
 
@@ -1298,13 +1338,23 @@ class AccessibilityFolderApplier(
                 .map(::folderSignature)
                 .toSet()
 
+        private fun inDockBand(node: AccessibilityNodeInfo, screenHeight: Int): Boolean {
+            if (screenHeight <= 0) return false
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            return NodeMatch.isDockBand(r.bottom, screenHeight)
+        }
+
+        /** Dock folders are never rename targets; a plan folder lives on the workspace. */
         private fun findNewFolder(
             nodes: List<AccessibilityNodeInfo>,
             before: Set<String>,
+            screenHeight: Int = 0,
         ): AccessibilityNodeInfo? {
             val created = nodes.filter { node ->
                 isGenericFolderNode(node) &&
                     hasVisibleBounds(node) &&
+                    !inDockBand(node, screenHeight) &&
                     folderSignature(node) !in before
             }
             return created.minByOrNull { node ->
@@ -1320,8 +1370,11 @@ class AccessibilityFolderApplier(
         private fun findFolderNear(
             nodes: List<AccessibilityNodeInfo>,
             drop: Pair<Float, Float>,
+            screenHeight: Int = 0,
         ): AccessibilityNodeInfo? {
-            val folders = nodes.filter { isGenericFolderNode(it) && hasVisibleBounds(it) }
+            val folders = nodes.filter {
+                isGenericFolderNode(it) && hasVisibleBounds(it) && !inDockBand(it, screenHeight)
+            }
             return folders.minByOrNull { node ->
                 val c = center(node) ?: return@minByOrNull Float.MAX_VALUE
                 val dx = c.first - drop.first
