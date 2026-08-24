@@ -1,6 +1,6 @@
-# Handoff: Stow — MERGE into StowTest
+# Handoff: Stow — next after MERGE
 
-Rename is **proved**. CREATE + IME **Done** names the closed home icon. Next: MERGE one extra app into **StowTest**.
+CREATE, rename, and MERGE are **proved** on mustang. Next: a medium plan (not Google 71).
 
 ## Repo
 
@@ -22,51 +22,50 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 & "$env:ANDROID_HOME\platform-tools\adb.exe" shell settings put secure accessibility_enabled 1
 ```
 
-`install -r` often sets `accessibility_enabled=0` even when Stow stays in `enabled_accessibility_services`. Put it back to `1` and check `dumpsys accessibility` for `Bound services` / label=Stow. Pixel HOME must be Pixel Launcher **Always** (AutoTools also registers HOME).
+`install -r` often sets `accessibility_enabled=0`. Put it back to `1` and check `dumpsys accessibility` for `label=Stow`. Pixel HOME must be Pixel Launcher **Always**. Display density override is now **379** (was 330).
 
-Do not commit `stow-*.xml` dumps. Phone is a daily driver: tiny throwaway folders only. Leave dock Tools/Google/AI Box and the unnamed Taco Bell folder alone.
+Do not commit `stow-*.xml` dumps. Daily driver: tiny throwaway folders only. Leave dock Tools/Google/AI Box and unnamed Taco Bell folder alone. Do not Apply **Google** (71).
 
 ## Device
 
-Pixel 10 Pro XL `mustang`, serial `58200DLCQ0053Y`, launcher 17 / versionCode **907**. Apply gated on that triple. Display 1344×2992, density override 330.
+Pixel 10 Pro XL `mustang`, serial `58200DLCQ0053Y`, launcher 17 / versionCode **907**. 1344×2992, density override **379**.
 
-Saved plans: **Google** (71 — do not Apply), **StowTest** (Chrome + Settings, 2 apps), **StowPing** (0 apps, ignore).
+Saved plans: **Google** (71 — do not Apply), **StowTest** (Chrome + Settings + Calculator, 3 apps), **StowPing** (0 apps, ignore).
 
-Home now has **Folder: StowTest, 2 items** at `[892,394][1062,642]` (Chrome + Settings). That is the rename proof. Do not delete it unless you are re-running CREATE.
+Home: **Folder: StowTest, 3 items** at `[316,984][521,1319]` containing Settings, Chrome, Calculator.
 
 ## Proved
 
 - Planner, templates, save.
-- CREATE: Move-item a11y drop creates a 2-item folder (auto-title **Tools**).
-- `SET_TEXT` on `folder_name` writes StowTest in the **open** sheet.
-- **Closed home icon labeled StowTest** after Confirm StowTest: log `commitFolderRename: IME Done -> true`, dump `Folder: StowTest, 2 items` / `folder_icon_name text='StowTest'`, Stow UI `StowTest — created`.
+- CREATE: Move-item → `Create folder with: \<icon\>`.
+- Rename: Gboard **Done** (`key_pos_ime_action`), then close sheet. Closed icon `Folder: StowTest`.
+- **MERGE:** existing named folder → open sheet, skip members already inside, park missing app, Move item → click **`Add to StowTest folder. Row …`**. Log `addToFolder: drop StowTest -> true`. Dump `Folder: StowTest, 3 items` with Calculator inside.
 
 ## Not proved
 
-- MERGE into an existing folder (Shizuku snapshot is unverified, so Review always says CREATE). `dispatchGesture` still does not pick up workspace icons. `Add to folder: StowTest` a11y drop was not confirmed.
+- ReviewPrep still says **CREATE** when Shizuku snapshot is unverified. Apply-time short-circuit (`gestureFallback` if folder exists → `mergeInto`) is what made MERGE work. Review UI still showed `StowTest — create 3`.
+- `dispatchGesture` still does not pick up workspace icons. Drag stroke must not count as merge success (already gated: icon still parked → fail).
+- Medium plan / Google 71.
 
-## What this session learned
+## What MERGE learned
 
-1. SET_TEXT only mutates the EditText. The closed icon stays **Tools** until Gboard **Done** (`key_pos_ime_action`, desc=`Done`, bounds about `[1127,2757][1324,2876]`).
-2. `ACTION_CLEAR_FOCUS`, Back, HOME, At a Glance (`y≈240`), and a scrim tap **before** Done all leave the icon as Tools. The EditText can still show StowTest if the Folder view was not destroyed.
-3. After Done, a tap right of the sheet (`1270, 720` or `1257, 725`) closes the folder with the name committed.
-4. `folder_content` for a top-row StowTest sheet is `[757,394][1198,659]`; `folder_name` is `[798,659][1157,791]`. `nodesOf(rootInActiveWindow)` often misses content while IME is up — use `nodesOfAllWindows`.
-5. `y≈871` is **not** empty workspace on this home (YT Music / Paramount+). Do not treat “below the sheet” as a safe generic scrim.
-6. A MERGE attempt without a verified snapshot parked extra Chrome/Settings/Calculator icons (drag stroke returned true without pickup). Those extras were **Remove**d. StowTest is still 2 items. StowTest plan is back to **2 apps**.
-7. Review Confirm sits in `[33,2794][1311,2893]` (label y≈2826). Tap ~`(672, 2820)`.
+1. Pixel 17 Move-item drop labels are TalkBack sentences: `Add to StowTest folder. Row 3, column 2 in Home screen 1 of 1`. Not `Add to folder: StowTest`. `Add to folder with Taco Bell` is a *new* folder, reject it.
+2. After rename, `folder_name` hint is empty. Detect the open sheet via `:id/folder_content` or editable EditText whose text equals the plan name.
+3. `ACTION_CLICK` on the folder can miss while the apply notification shade is up. `dismissShade` + tap folder center if the sheet does not open.
+4. Fake drag success parked duplicate icons. `dragAppIntoFolder` now returns true only if the a11y drop succeeded **and** the icon is no longer on the workspace.
+5. Confirm still sits in the bottom button row; tap ~`(672, 2812)` at density 379.
 
 ## Next
 
-1. MERGE: add one extra throwaway app (Calculator is fine) into existing **StowTest** via `mergeInto` / Pixel **Add to folder: StowTest** (Move item), not a fake drag stroke.
-2. ReviewPrep needs a verified workspace (Shizuku) **or** an a11y read of `Folder: StowTest` so Confirm shows MERGE, not CREATE 3. Do not Confirm CREATE against the existing StowTest or you will park duplicates.
-3. Log `addToFolderByA11yMove` failures (missing action / no drop target). Drag fallback must not count as success if the icon is still on the workspace.
-4. Then a medium plan. Google 71 last.
+1. Optionally teach ReviewPrep an a11y folder snapshot so Confirm says MERGE not CREATE.
+2. Medium plan (small real folder, not 71 Google).
+3. Google 71 last.
 
 ## Files
 
-- `app/src/main/java/app/stow/apply/AccessibilityFolderApplier.kt` — `commitFolderRename`, `awaitImeDone`, `nameCreatedFolder`
-- `app/src/main/java/app/stow/apply/NodeMatch.kt` — `isImeDone`, `isImePackage`
-- `app/src/test/java/app/stow/NodeMatchTest.kt`
+- `AccessibilityFolderApplier.kt` — `mergeInto`, `folderMemberLabels`, `addToFolderByA11yMove`, `dragAppIntoFolder`
+- `NodeMatch.kt` — `isAddToNamedFolder` (TalkBack phrasing), `isAddToFolderDrop`, `isFolderNameEdit`, `folderContentLabel`
+- `NodeMatchTest.kt`
 
 ## Hard rules
 

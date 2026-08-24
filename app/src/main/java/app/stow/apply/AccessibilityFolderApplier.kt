@@ -61,6 +61,10 @@ class AccessibilityFolderApplier(
                 return@withContext false
             }
             if (apps.isEmpty()) return@withContext false
+            if (folderNamed(svc, planName)) {
+                Log.i(TAG, "gestureFallback: $planName exists, merging")
+                return@withContext mergeInto(planName, apps)
+            }
             val beforeFolders = folderSignatures(svc)
             val pair = ensureTwoWorkspaceIcons(svc, apps)
             if (pair == null) {
@@ -120,12 +124,17 @@ class AccessibilityFolderApplier(
             parkIndex = 0
             if (!ensureWorkspace(svc)) return@withContext false
             if (apps.isEmpty()) return@withContext true
-            if (addViaManageApps(svc, planName, apps)) return@withContext true
+            dismissShade(svc)
+            val already = folderMemberLabels(svc, planName)
+            val missing = apps.filter { labelOf(it) !in already }
+            Log.i(TAG, "mergeInto: $planName already=$already missing=${missing.map(labelOf)}")
+            if (missing.isEmpty()) return@withContext true
+            if (addViaManageApps(svc, planName, missing)) return@withContext true
             if (!ensureWorkspace(svc)) return@withContext false
-            for (app in apps) {
+            for (app in missing) {
                 if (!dragAppIntoFolder(svc, planName, app)) return@withContext false
             }
-            return@withContext sweepParkedIcons(svc, planName, apps)
+            return@withContext sweepParkedIcons(svc, planName, missing)
         }
 
     override suspend fun verify(planName: String, packages: Set<String>): Boolean =
@@ -371,11 +380,13 @@ class AccessibilityFolderApplier(
             folder = findFolder(infos.map { it.node }, planName) ?: return false
             icon = findWorkspaceIcon(infos, labelOf(app), excluding = folder, allAppsClosed = true) ?: return false
         }
-        if (!addToFolderByA11yMove(svc, icon, planName) &&
-            !drag(svc, icon, folder, MustangProfile.hoverDwellMs)
-        ) return false
+        val label = labelOf(app)
+        val added = addToFolderByA11yMove(svc, icon, planName)
         delay(SETTLE_MS)
-        return canGesture(svc)
+        val stillParked = iconOnWorkspace(svc, label)
+        if (added && !stillParked) return true
+        Log.i(TAG, "dragAppIntoFolder: a11y add=$added stillParked=$stillParked for $label")
+        return false
     }
 
     private suspend fun openAndNameFolder(
@@ -654,6 +665,111 @@ class AccessibilityFolderApplier(
     private fun folderNamed(svc: AccessibilityService, planName: String): Boolean =
         workspaceNodes(svc).any { isFolderNode(it, planName) }
 
+    private suspend fun folderMemberLabels(
+        svc: AccessibilityService,
+        planName: String,
+    ): Set<String> {
+        var tree = nodesOfAllWindows(svc)
+        if (!isOpenFolderSheet(tree, planName)) {
+            val folder = findFolder(workspaceNodes(svc), planName) ?: return emptySet()
+            dismissShade(svc)
+            val opened = click(folder)
+            if (!opened || !isOpenFolderSheet(nodesOfAllWindows(svc), planName)) {
+                val at = center(folder)
+                if (at != null) tap(svc, at.first, at.second)
+            }
+            delay(SETTLE_MS)
+            tree = nodesOfAllWindows(svc)
+        }
+        val labels = memberLabelsFromOpenSheet(tree, planName)
+        Log.i(TAG, "mergeInto: open $planName members=$labels sheet=${isOpenFolderSheet(tree, planName)}")
+        ensureFolderClosed(svc)
+        return labels
+    }
+
+    private fun memberLabelsFromOpenSheet(
+        tree: List<AccessibilityNodeInfo>,
+        planName: String,
+    ): Set<String> {
+        val content = tree.firstOrNull { NodeMatch.isFolderContent(it.viewIdResourceName) }
+        val contentBounds = Rect()
+        content?.getBoundsInScreen(contentBounds)
+        val field = tree.firstOrNull { isSheetNameField(it, planName) }
+        val fieldBounds = Rect()
+        field?.getBoundsInScreen(fieldBounds)
+        return tree.mapNotNull { node ->
+            if (isNameFieldNode(node)) return@mapNotNull null
+            if (NodeMatch.isImePackage(node.packageName?.toString())) return@mapNotNull null
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            val inContent = contentBounds.width() > 0 &&
+                contentBounds.contains(r.centerX(), r.centerY())
+            val nearName = fieldBounds.height() > 0 &&
+                r.centerY() < fieldBounds.top &&
+                r.centerY() > fieldBounds.top - 500 &&
+                r.centerX() in (fieldBounds.left - 80)..(fieldBounds.right + 80)
+            if (!inContent && !nearName) return@mapNotNull null
+            NodeMatch.folderContentLabel(nodeText(node), nodeDesc(node), planName)
+        }.toSet()
+    }
+
+    private fun isSheetNameField(node: AccessibilityNodeInfo, planName: String): Boolean =
+        isNameFieldNode(node) ||
+            NodeMatch.isFolderNameEdit(
+                className = node.className?.toString(),
+                resourceId = node.viewIdResourceName,
+                text = nodeText(node),
+                hint = node.hintText?.toString(),
+                editable = node.isEditable,
+                planName = planName,
+            )
+
+    private fun isOpenFolderSheet(
+        tree: List<AccessibilityNodeInfo>,
+        planName: String,
+    ): Boolean =
+        tree.any { NodeMatch.isFolderContent(it.viewIdResourceName) } ||
+            tree.any { isSheetNameField(it, planName) }
+
+    private suspend fun ensureFolderClosed(svc: AccessibilityService) {
+        repeat(4) {
+            val tree = nodesOfAllWindows(svc)
+            if (tree.none { NodeMatch.isFolderContent(it.viewIdResourceName) } &&
+                tree.none(::isNameFieldNode)
+            ) return
+            closeOpenFolder(svc, tree)
+            delay(SETTLE_MS)
+        }
+        if (nodesOfAllWindows(svc).any { NodeMatch.isFolderContent(it.viewIdResourceName) } ||
+            nodesOfAllWindows(svc).any(::isNameFieldNode)
+        ) {
+            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            delay(SETTLE_MS)
+        }
+    }
+
+    private suspend fun closeOpenFolder(
+        svc: AccessibilityService,
+        tree: List<AccessibilityNodeInfo>,
+    ) {
+        val field = tree.firstOrNull(::isNameFieldNode)
+            ?: tree.firstOrNull { NodeMatch.isFolderContent(it.viewIdResourceName) }
+            ?: return
+        val rect = Rect()
+        field.getBoundsInScreen(rect)
+        val sheet = folderSheetBounds(tree, rect)
+        val dm = svc.resources.displayMetrics
+        val outside = NodeMatch.scrimTapOutsideSheet(
+            sheetLeft = sheet.left,
+            sheetTop = sheet.top,
+            sheetRight = sheet.right,
+            sheetBottom = sheet.bottom,
+            screenWidth = dm.widthPixels,
+            screenHeight = dm.heightPixels,
+        )
+        tap(svc, outside.first.toFloat(), outside.second.toFloat())
+    }
+
     private fun drawerDropSpot(svc: AccessibilityService): Pair<Float, Float> {
         val dm = svc.resources.displayMetrics
         val spots = listOf(
@@ -747,19 +863,37 @@ class AccessibilityFolderApplier(
         from: AccessibilityNodeInfo,
         folderName: String,
     ): Boolean {
-        val move = findLabeledAction(from, NodeMatch::isMoveItem) ?: return false
-        if (!from.performAction(move.id)) return false
+        val move = findLabeledAction(from, NodeMatch::isMoveItem)
+        if (move == null) {
+            Log.i(TAG, "addToFolder: no Move item for $folderName")
+            return false
+        }
+        if (!from.performAction(move.id)) {
+            Log.i(TAG, "addToFolder: Move item failed for $folderName")
+            return false
+        }
         delay(SETTLE_MS)
         val drop = awaitMatchingNode(svc) { node ->
-            NodeMatch.isAddToNamedFolder(nodeText(node), folderName) ||
-                NodeMatch.isAddToNamedFolder(nodeDesc(node), folderName)
+            !isNameFieldNode(node) &&
+                NodeMatch.isAddToFolderDrop(
+                    nodeText(node),
+                    nodeDesc(node),
+                    folderName,
+                    node.viewIdResourceName,
+                )
         }
         if (drop == null) {
+            val labeled = nodesOfAllWindows(svc).mapNotNull { node ->
+                nodeText(node) ?: nodeDesc(node)
+            }.distinct().take(24)
+            Log.i(TAG, "addToFolder: no drop for $folderName items=$labeled")
             svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
             delay(200L)
             return false
         }
-        return click(drop) || drop.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val ok = click(drop) || drop.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        Log.i(TAG, "addToFolder: drop $folderName -> $ok")
+        return ok
     }
 
     private suspend fun awaitMatchingNode(

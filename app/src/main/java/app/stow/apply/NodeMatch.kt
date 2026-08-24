@@ -91,6 +91,11 @@ object NodeMatch {
         return id.endsWith(":id/folder_name")
     }
 
+    fun isFolderIconName(resourceId: String?): Boolean {
+        val id = resourceId ?: return false
+        return id.endsWith(":id/folder_icon_name")
+    }
+
     fun isDragLayer(resourceId: String?): Boolean {
         val id = resourceId ?: return false
         return id.endsWith(":id/drag_layer")
@@ -210,9 +215,61 @@ object NodeMatch {
     fun isAddToNamedFolder(text: String?, folderName: String): Boolean {
         if (folderName.isBlank()) return false
         val t = text?.trim()?.lowercase() ?: return false
+        val name = folderName.lowercase()
+        if ("add to $name folder" in t) return true
         if (!t.startsWith("add to folder")) return false
         val rest = t.removePrefix("add to folder").trimStart(':', ' ')
         if (rest.startsWith("with")) return false
-        return folderName.lowercase() in rest
+        return name in rest
+    }
+
+    /**
+     * After Move item, Pixel may expose "Add to folder: Name" *or* the
+     * closed folder icon itself (`Folder: StowTest, 2 items`) as the drop.
+     */
+    fun isAddToFolderDrop(
+        text: String?,
+        desc: String?,
+        folderName: String,
+        resourceId: String? = null,
+    ): Boolean {
+        if (isAddToNamedFolder(text, folderName) || isAddToNamedFolder(desc, folderName)) {
+            return true
+        }
+        if (isNamedFolder(desc, folderName) || isNamedFolder(text, folderName)) return true
+        if (folderName.isBlank()) return false
+        if (isFolderIconName(resourceId) && text.equals(folderName, ignoreCase = true)) {
+            return true
+        }
+        return text.equals(folderName, ignoreCase = true)
+    }
+
+    /**
+     * Open Pixel folder title after SET_TEXT: hint is often empty and
+     * view IDs may be missing, but the EditText still holds the plan name.
+     */
+    fun isFolderNameEdit(
+        className: String?,
+        resourceId: String?,
+        text: String?,
+        hint: String?,
+        editable: Boolean,
+        planName: String,
+    ): Boolean {
+        if (isFolderNameField(resourceId) || isNameField(text, hint)) return true
+        if (!editable || planName.isBlank()) return false
+        val cls = className.orEmpty()
+        if (!cls.contains("EditText")) return false
+        return text.equals(planName, ignoreCase = true)
+    }
+
+    /** App label inside an open folder sheet; not the sheet title. */
+    fun folderContentLabel(text: String?, desc: String?, planName: String): String? {
+        val t = text?.trim()?.takeIf { it.isNotEmpty() }
+            ?: desc?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return null
+        if (planName.isNotBlank() && t.equals(planName, ignoreCase = true)) return null
+        if (t.startsWith("Folder:", ignoreCase = true)) return null
+        return t
     }
 }

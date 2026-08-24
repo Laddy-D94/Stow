@@ -1,6 +1,7 @@
 package app.stow
 
 import app.stow.apply.NodeMatch
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -293,10 +294,104 @@ class NodeMatchTest {
     fun addToNamedFolder_rejectsUnnamedWithApp() {
         assertTrue(NodeMatch.isAddToNamedFolder("Add to folder: StowTest", "StowTest"))
         assertTrue(NodeMatch.isAddToNamedFolder("Add to folder: Bank", "Bank"))
+        assertTrue(
+            NodeMatch.isAddToNamedFolder(
+                "Add to StowTest folder. Row 3, column 2 in Home screen 1 of 1",
+                "StowTest",
+            ),
+        )
+        assertFalse(
+            NodeMatch.isAddToNamedFolder(
+                "Add to Google folder. Row 6, column 4 in Home screen 1 of 1",
+                "StowTest",
+            ),
+        )
         assertFalse(NodeMatch.isAddToNamedFolder("Add to folder with Chrome", "StowTest"))
         assertFalse(NodeMatch.isAddToNamedFolder("Add to folder with Settings", "Settings"))
         assertFalse(NodeMatch.isAddToNamedFolder("Add to folder: Bank", "StowTest"))
         assertFalse(NodeMatch.isAddToNamedFolder("Create folder with: Settings", "StowTest"))
         assertFalse(NodeMatch.isAddToNamedFolder(null, "StowTest"))
+    }
+
+    @Test
+    fun moveItemDrop_namedFolderOrAddToFolderLabel() {
+        assertTrue(
+            NodeMatch.isAddToFolderDrop(null, "Folder: StowTest, 2 items", "StowTest"),
+        )
+        assertTrue(
+            NodeMatch.isAddToFolderDrop("Add to folder: StowTest", null, "StowTest"),
+        )
+        assertFalse(
+            NodeMatch.isAddToFolderDrop(null, "Folder: Bank, 4 or more items", "StowTest"),
+        )
+        assertFalse(
+            NodeMatch.isAddToFolderDrop("Add to folder with Chrome", null, "StowTest"),
+        )
+        assertFalse(NodeMatch.isAddToFolderDrop("Calculator", "Calculator", "StowTest"))
+        assertTrue(
+            NodeMatch.isAddToFolderDrop(
+                text = "StowTest",
+                desc = null,
+                folderName = "StowTest",
+                resourceId = "com.google.android.apps.nexuslauncher:id/folder_icon_name",
+            ),
+        )
+        assertTrue(
+            NodeMatch.isAddToFolderDrop(
+                text = "StowTest",
+                desc = null,
+                folderName = "StowTest",
+                resourceId = null,
+            ),
+        )
+        assertTrue(
+            NodeMatch.isFolderIconName("com.google.android.apps.nexuslauncher:id/folder_icon_name"),
+        )
+        assertFalse(
+            NodeMatch.isFolderIconName("com.google.android.apps.nexuslauncher:id/folder_name"),
+        )
+    }
+
+    @Test
+    fun folderContentLabel_skipsSheetTitle() {
+        assertEquals("Chrome", NodeMatch.folderContentLabel("Chrome", "Chrome", "StowTest"))
+        assertEquals("Calculator", NodeMatch.folderContentLabel("Calculator", null, "StowTest"))
+        assertEquals(null, NodeMatch.folderContentLabel("StowTest", null, "StowTest"))
+        assertEquals(null, NodeMatch.folderContentLabel(null, "Folder: StowTest, 2 items", "StowTest"))
+        assertEquals(null, NodeMatch.folderContentLabel(null, null, "StowTest"))
+    }
+
+    @Test
+    fun renamedFolderEdit_withoutHint_isFolderNameEdit() {
+        assertTrue(
+            NodeMatch.isFolderNameEdit(
+                className = "android.widget.EditText",
+                resourceId = null,
+                text = "StowTest",
+                hint = null,
+                editable = true,
+                planName = "StowTest",
+            ),
+        )
+        assertFalse(
+            NodeMatch.isFolderNameEdit(
+                className = "android.widget.EditText",
+                resourceId = null,
+                text = "Search web and more",
+                hint = null,
+                editable = true,
+                planName = "StowTest",
+            ),
+        )
+        assertFalse(
+            NodeMatch.isFolderNameEdit(
+                className = "android.widget.TextView",
+                resourceId = null,
+                text = "StowTest",
+                hint = null,
+                editable = false,
+                planName = "StowTest",
+            ),
+        )
     }
 }
