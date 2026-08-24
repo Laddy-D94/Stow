@@ -1,6 +1,6 @@
-# Handoff: Stow — medium plan next
+# Handoff: Stow — Google 71 last (or medium polish)
 
-CREATE, rename, MERGE, and **verified Review** are proved. Next: a medium plan (not Google 71).
+CREATE, rename, MERGE, verified Review, and a **6-app medium folder** are proved. Next is Google 71 if you want the big one, or polish (Review flicker, Shizuku factory, usage-stats template).
 
 ## Repo
 
@@ -20,59 +20,50 @@ $adb = "$env:ANDROID_HOME\platform-tools\adb.exe"
 .\gradlew.bat :app:assembleDebug
 & $adb install -r app\build\outputs\apk\debug\app-debug.apk
 & $adb shell pm grant app.stow android.permission.POST_NOTIFICATIONS
-# Preserve other a11y services; force-stop drops Stow from this list.
 & $adb shell settings put secure enabled_accessibility_services "app.stow/.a11y.StowApplyService"
 & $adb shell settings put secure accessibility_enabled 1
-# Shizuku (USB ADB; no user tap except first-time Allow in Stow):
 & $adb shell sh /storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh
 ```
 
-`install -r` often sets `accessibility_enabled=0`. `am force-stop app.stow` **removes** Stow from `enabled_accessibility_services`. Pixel HOME must be Pixel Launcher **Always**. Density override **379**.
+`install -r` often sets `accessibility_enabled=0`. `am force-stop app.stow` **removes** Stow from `enabled_accessibility_services`. Pixel HOME = Pixel Launcher **Always**. Density override **379**.
 
-Do not commit `stow-*.xml` dumps. Daily driver: tiny throwaway folders only. Leave dock Tools/Google/AI Box and unnamed Taco Bell folder alone. Do not Apply **Google** (71).
+Do not commit `stow-*.xml` dumps. Daily driver. Leave dock Tools/Google/AI Box and unnamed Taco Bell folder alone.
 
 ## Device
 
 Pixel 10 Pro XL `mustang`, serial `58200DLCQ0053Y`, launcher 17 / versionCode **907**.
 
-Saved plans: **Google** (71 — do not Apply), **StowTest** (Chrome + Settings + Calculator), **StowPing** (0 apps).
+Saved plans: **Google** (71), **StowTest** (3), **StowPing** (0), **StowMed** (6: Clock, Contacts, Calendar, Drive, Photos, Meet).
 
-Home: **Folder: StowTest, 3 items** (Settings, Chrome, Calculator).
+Home throwaways:
 
-Shizuku 13.5.4 is installed. USB ADB starts it. Stow shows **Shizuku: ready** after Allow. Pixel `getCurrentWorkspace` still **factory-fails** (AppFunctionException 3000 — no public no-arg constructor). Review verification uses **a11y folder open** for queued plans with ≤20 apps.
+- **Folder: StowTest, 3 items** — Settings, Chrome, Calculator
+- **Folder: StowMed, 4 or more items** — Photos, Drive, Meet, Calendar, Contacts, Clock (open sheet showed all 6; Pixel caps the closed desc at “4 or more”)
 
 ## Proved
 
 - Planner, templates, save.
-- CREATE via Move-item `Create folder with:`.
-- Rename via Gboard **Done**.
-- MERGE via TalkBack drop `Add to StowTest folder. Row …`.
-- **Review:** Apply this StowTest → `StowTest — merge 0 new (had 3)` (no Unverified layout) → Confirm → `StowTest — skipped`.
+- CREATE 2 via Move-item, IME **Done** rename.
+- MERGE extra apps via TalkBack `Add to \<name\> folder. Row …`.
+- Remaining after CREATE: park + same drop (StowMed’s 3rd–6th).
+- Review a11y snapshot: `StowMed — merge 0 new (had 6)` (no Unverified).
 
 ## Not proved
 
-- Pixel App Functions workspace snapshot (`getCurrentWorkspace` / `getInstalledApps` / `removeItem` all 3000).
-- Medium plan / Google 71.
+- Pixel App Functions (`getCurrentWorkspace` factory 3000).
+- Google 71 (do not Apply until you mean to; folder sheet will scroll; Review a11y probe skips plans with >20 apps so Google Review stays unverified unless we raise the cap).
 
-## What this session learned
+## Medium-plan notes
 
-1. Start Shizuku from the PC: `adb shell sh /storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh` after opening Shizuku once so `start.sh` exists (View command).
-2. First Stow launch after that: tap **Shizuku: not ready** → **Allow all the time**. Reinstall of Stow may need Allow again; force-stop + cold start can show ready if already authorized.
-3. `cmd app_function … WorkspaceAppFunctions#getCurrentWorkspace` still: *Unable to instantiate class … provide a public no-arg constructor (code 3000)*. Shizuku ready ≠ verified snapshot.
-4. A11y Review probe HOMEs, opens the queued folder, reads members, maps labels → packages, returns verified snapshot. Do not probe plans with >20 apps (skips Google 71).
+- StowMed Confirm was `create 6` unverified (folder did not exist yet), then apply: create 2 + `addToFolder: drop StowMed -> true` for Meet, Calendar, Contacts, Clock (and Photos/Drive as the pair). ~90s.
+- Closed icon says “4 or more items”; open the sheet to count.
+- `addRemaining` Manage-apps path was not used; closed-folder Move-item drop was enough.
 
 ## Next
 
-1. Medium plan (small real folder, not 71 Google).
-2. Optional: keep Shizuku for `input draganddrop` later; still do not call `removeItem`.
-3. Google 71 last.
-
-## Files
-
-- `ShizukuWorkspaceReader.kt` — App Function still unverified
-- `LabelPackages.kt` — folder labels → packages
-- `StowViewModel.prepareReview` — a11y snapshot fallback
-- `AccessibilityFolderApplier.readNamedFolder`
+1. Google 71 only when the user asks — raise a11y Review cap or skip probing that folder; adding 69 extras will take several minutes.
+2. Optional: keep Shizuku for draganddrop; do not call `removeItem`.
+3. Optional polish: Review HOME flicker, “Not on home” filter with empty snapshot.
 
 ## Hard rules
 
