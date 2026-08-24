@@ -2,6 +2,8 @@ package app.stow
 
 import app.stow.workspace.WorkspaceJsonParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -11,6 +13,7 @@ class WorkspaceJsonParserTest {
         val snapshot = WorkspaceJsonParser.parse(loadFixture())
         val finance = snapshot.folderNamed("Finance")
         assertEquals(setOf("com.citi.citimobile", "com.paypal.android"), finance!!.packages)
+        assertFalse(finance.inDock)
         assertTrue(snapshot.verified)
     }
 
@@ -23,9 +26,23 @@ class WorkspaceJsonParserTest {
                 "com.citi.citimobile",
                 "com.paypal.android",
                 "com.google.android.dialer",
+                "com.google.android.GoogleCamera",
+                "com.google.android.gm",
             ),
             snapshot.homePackages,
         )
+    }
+
+    @Test
+    fun hotseatFolder_isInDock_andNeverAMergeTarget() {
+        val snapshot = WorkspaceJsonParser.parse(loadFixture())
+        val dockGoogle = snapshot.folders.single { it.title == "Google" }
+        assertTrue(dockGoogle.inDock)
+        assertEquals(
+            setOf("com.google.android.GoogleCamera", "com.google.android.gm"),
+            dockGoogle.packages,
+        )
+        assertNull(snapshot.folderNamed("Google"))
     }
 
     @Test

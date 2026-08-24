@@ -91,6 +91,33 @@ class ReviewPrepTest {
     }
 
     @Test
+    fun dockFolderWithSameName_isCreateNotMerge() {
+        // Google 71: apply skips the dock band, so a MERGE planned against a
+        // hotseat folder can never run. Review must decide CREATE instead.
+        val plan = financePlan(listOf(citi, paypal, cash), MergePolicy.MERGE)
+        val snapshot = WorkspaceSnapshot(
+            folders = listOf(
+                WorkspaceFolder(
+                    "Finance",
+                    setOf("com.citi.citimobile", "com.paypal.android"),
+                    inDock = true,
+                ),
+            ),
+            homePackages = setOf("com.citi.citimobile", "com.paypal.android"),
+            verified = true,
+        )
+        val model = ReviewPrep.prepare(
+            plans = listOf(plan),
+            installed = setOf(citi, paypal, cash),
+            snapshot = snapshot,
+        )
+        val item = model.items.single()
+        assertEquals(ReviewAction.CREATE, item.action)
+        assertEquals(listOf(citi, paypal, cash), item.appsToAdd)
+        assertEquals(0, item.existingCount)
+    }
+
+    @Test
     fun skipPolicy_withExisting_skipsAndAppsToAddEmpty() {
         val plan = financePlan(listOf(paypal, cash), MergePolicy.SKIP)
         val snapshot = WorkspaceSnapshot(
