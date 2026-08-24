@@ -36,7 +36,12 @@ object WorkspaceJsonParser {
                 collectItems(screens.optJSONObject(i)?.optJSONArray("items"), folders, homePackages)
             }
         }
-        collectItems(workspace.optJSONObject("hotseat")?.optJSONArray("items"), folders, homePackages)
+        collectItems(
+            workspace.optJSONObject("hotseat")?.optJSONArray("items"),
+            folders,
+            homePackages,
+            inDock = true,
+        )
 
         return WorkspaceSnapshot(folders, homePackages, verified = true)
     }
@@ -45,6 +50,7 @@ object WorkspaceJsonParser {
         items: JSONArray?,
         folders: MutableList<WorkspaceFolder>,
         homePackages: MutableSet<String>,
+        inDock: Boolean = false,
     ) {
         if (items == null) return
         for (i in 0 until items.length()) {
@@ -53,7 +59,7 @@ object WorkspaceJsonParser {
             if (nested != null && item.has("title")) {
                 val packages = collectPackages(nested)
                 homePackages.addAll(packages)
-                folders.add(WorkspaceFolder(item.getString("title"), packages))
+                folders.add(WorkspaceFolder(item.getString("title"), packages, inDock))
             } else if (item.has("packageName") && nested == null) {
                 homePackages.add(item.getString("packageName"))
             }

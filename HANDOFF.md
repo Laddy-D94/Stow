@@ -27,11 +27,20 @@ Do not Apply Google 71 again until Camera is restored.
 4. Later try: parked Chrome + Play Store almost on top of each other (`926,778` vs `937,778`); Move item failed.
 5. Last try: pair was far apart; `Create folder with Chrome -> true` but `nameCreatedFolder` saw a stripped tree (`now=` only dock Tools/AI Box) and did not rename. A leftover **Tools, 2 items** folder was Removed.
 
-## Code in this work (not yet 71-complete)
+## Code in this work
 
 - Skip dock-band folders when deciding MERGE vs CREATE and when dropping into a named folder.
 - `ensureTwoWorkspaceIcons` walks the whole plan, skips park failures, skips dock icons, skips pairs closer than 240px.
 - `addRemaining` / `mergeInto` skip apps that will not park instead of aborting the whole plan.
+
+## 71-hardening (this branch, not yet proved on device)
+
+- `gestureFallback` computes `remaining` from the actual CREATE pair, not `apps.drop(2)`. The pair can be any two plan apps after dock/park/spacing skips; before this, up to two apps were silently dropped and pair members re-added.
+- `nameCreatedFolder` polls up to 5x for the new folder instead of failing on the first stripped tree (the `now=` only dock Tools/AI Box failure), and renames through an already-open sheet if Pixel auto-opens it.
+- `findNewFolder` / `findFolderNear` skip the dock band, so a dock folder can never be picked as the rename target.
+- Manage apps checklist skips apps missing from the sheet and commits the rest; the drag path picks up leftovers. `mergeInto` re-reads folder members after a partial checklist so it does not park duplicates.
+- Shizuku snapshot marks hotseat folders `inDock`; `WorkspaceSnapshot.folderNamed` ignores them, so Review can no longer plan a MERGE into a dock folder that Apply then refuses to touch.
+- Removed dead `openAndNameFolder`.
 
 ## Proved (unchanged)
 

@@ -15,7 +15,14 @@
   ],
   "hotseat": {
     "items": [
-      { "packageName": "com.google.android.dialer" }
+      { "packageName": "com.google.android.dialer" },
+      {
+        "title": "Google",
+        "items": [
+          { "packageName": "com.google.android.GoogleCamera" },
+          { "packageName": "com.google.android.gm" }
+        ]
+      }
     ]
   }
 }
