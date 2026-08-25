@@ -1,8 +1,18 @@
-﻿# Handoff: Stow -- MERGE park/false-success fix; Confirm blocked by USB; do not Apply Google 71
+# Handoff: Stow -- MERGE proved (VLC eaten into StowTest); do not Apply Google 71
 
 CREATE/rename/StowMed are still proved. **2026-08-24 tiny Confirm:** StowPing CREATE+rename (Clock+Calculator) succeeded on mustang at c7196c8.
 
-## 2026-08-24 MERGE Confirm failed (~6:22 PM MT)
+## 2026-08-24 MERGE Confirm proved (~7:07 PM MT)
+
+Laine opened StowTest. **VLC is in the folder** ("it was eaten"). MERGE into an existing named workspace folder is human-proved.
+
+StowTest members now: Settings, Chrome, Calculator, **VLC**.
+
+How this pass worked: VLC was already a free workspace icon (no parkFromDrawer). addToFolder Move-item / Add to StowTest folder succeeded (added=1). Stow UI said merged 1. Human open of the folder is the proof, not the UI string.
+
+Photos MERGE earlier that day (~6:22 PM) is still a fail: park/home-not-ready, added=0, false "merged 1". Photos already lives in StowMed, which made park flaky. Fail-closed + park-wait is in d62e8f5 but that drawer-park path is **not** device-proved.
+
+## 2026-08-24 MERGE Confirm failed (~6:22 PM MT) -- Photos
 
 On local main after e772ef3. StowTest already had Settings, Chrome, Calculator. Plan added Photos. Review correctly said merge 1 new (had 3). Apply:
 
@@ -13,18 +23,16 @@ On local main after e772ef3. StowTest already had Settings, Chrome, Calculator. 
 - dragAppIntoFolder: a11y add=false stillParked=false
 - mergeInto: added=0 skipped=1 then UI said StowTest -- merged 1 (FALSE). Folder still 3. No stray Photos. No CREATE this pass.
 
-## Code in this commit
+## Code in d62e8f5 (local, not device-proved for drawer park)
 
 - After Add to home for a MERGE member, awaitParkedOnWorkspace HOME/refreshes until the icon is on the workspace. Do not Move item / Add to StowTest folder until that verify succeeds. No Back on that path.
 - MergeApply.succeeded: if added=0 and missing is nonempty, mergeInto / addRemaining return false. ApplyQueue.outcome reports FAIL, never "merged N" on a no-op.
 - Keep a11y Add to <name> folder. No gesture-only. No Back to commit rename. No CREATE when a named workspace folder exists.
 - JVM tests: MergeApplyTest + ApplyQueue mergeAddedZero_isFailed_notMerged. gradlew.bat testDebugUnitTest BUILD SUCCESSFUL.
 
-## 2026-08-24 retry Confirm (~6:35 PM MT) -- USB dropped, not run
+## USB / ADB
 
-assembleDebug succeeded. adb install -r succeeded. Accessibility still included app.stow/.a11y.StowApplyService. Screen was awake, not lock screen, launcher focused (mustang 58200DLCQ0053Y). Then uiautomator dump / adb hung. kill-server also hung. Confirm was NOT started. StowTest folder was not opened. Photos not verified.
-
-Laine: reseat USB. Then HOME, open Stow, StowTest should be 4 apps (Chrome, Settings, Calculator, Photos), Apply this, Confirm ONLY if review is merge into StowTest (not create). Verify by OPENING the folder. Leave StowPing, StowMed, Taco Bell, dock Tools/AI Box/Camera alone. Do not Apply Google 71.
+Sideload of the d62e8f5 APK succeeded earlier; first retry hung on USB. Later adb devices was empty after reseat. Do not treat a dump as required -- Laine already opened the folder.
 
 **Camera is back on the dock (human restored 2026-08-24).**
 
@@ -37,9 +45,11 @@ Laine: reseat USB. Then HOME, open Stow, StowTest should be 4 apps (Chrome, Sett
 | Branch | `main` |
 | Spec | `docs/superpowers/specs/2026-08-19-stow-design.md` |
 
-Saved plans: **Google Apps** (71), **StowTest** (3 on home; Photos still missing), **StowPing** (2, created on home), **StowMed** (6).
+Saved plans: **Google Apps** (71), **StowTest** (now 4 on home: Settings, Chrome, Calculator, VLC), **StowPing** (2, created on home), **StowMed** (6).
 
 Stow #1 was an OPEN DRAFT PR based on `430714b`. Local only has `main`. `gh` is not authed here -- do not merge that PR if you find it.
+
+Local main is ahead of origin (c7196c8, e772ef3, d62e8f5, 6f575ee, plus this HANDOFF). Do not push unless Laine asked. Do not commit merge-retry.log / stow-prefs*.
 
 ## Why 71 failed (still true)
 
@@ -60,17 +70,17 @@ Stow #1 was an OPEN DRAFT PR based on `430714b`. Local only has `main`. `gh` is 
 
 ## Proved
 
-StowTest 3, StowMed 6, StowPing 2 (CREATE+rename 2026-08-24, IME Done, label stuck). TalkBack Add to <name> folder.
+StowTest 4 (Settings, Chrome, Calculator, VLC), StowMed 6, StowPing 2 (CREATE+rename 2026-08-24, IME Done, label stuck). TalkBack Add to <name> folder.
 
-MERGE into StowTest (Photos) is **not** proved. Last Confirm was a false success. Retry Confirm blocked by USB hang after sideload.
+MERGE into existing StowTest is **proved** for a free workspace icon (VLC, 2026-08-24, Laine opened the folder). Drawer-park MERGE (Photos / StowMed occupant) is not proved.
 
 ## Next device step
 
-Retry **MERGE** into existing StowTest (add Photos) when USB is back. Then a medium plan. Do **not** Apply Google 71. Do **not** adb-apply a 71 plan.
+A medium plan. Optional: one drawer-park MERGE to prove d62e8f5 (do not use Photos if it still lives in StowMed). Do **not** Apply Google 71. Do **not** adb-apply a 71 plan.
 
 ## Resume (next agent)
 
-Camera is on the dock. Tiny CREATE+rename proved 2026-08-24. MERGE Confirm failed 2026-08-24 (Photos park/home-not-ready; false "merged 1"). This commit fail-closes that path. Sideload of the fix succeeded; Confirm not run (USB hung). Local main is ahead of origin; do not push unless Laine asked. Next: retry MERGE Confirm. Then medium. Do not Apply Google 71. No root, no launcher.db, no unpublished moveItem, no removeItem.
+Camera is on the dock. Tiny CREATE+rename proved 2026-08-24. MERGE into StowTest proved 2026-08-24 (VLC eaten; Laine opened the folder). Photos park path still broken. Local main is ahead of origin; do not push unless Laine asked. Next: medium plan. Do not Apply Google 71. No root, no launcher.db, no unpublished moveItem, no removeItem.
 
 ## Hard rules
 
