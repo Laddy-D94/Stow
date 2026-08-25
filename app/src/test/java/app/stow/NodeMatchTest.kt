@@ -3,6 +3,7 @@ package app.stow
 import app.stow.apply.NodeMatch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -488,5 +489,90 @@ class NodeMatchTest {
                 planName = "StowTest",
             ),
         )
+    }
+
+    @Test
+    fun weatherWidget_isNotWorkspaceAppIcon() {
+        val workspace = listOf(
+            "com.google.android.apps.nexuslauncher:id/drag_layer",
+            "com.google.android.apps.nexuslauncher:id/workspace",
+        )
+        val smartspace = workspace + listOf(
+            "com.google.android.apps.nexuslauncher:id/search_container_workspace",
+            "com.google.android.apps.nexuslauncher:id/bc_smartspace_view",
+        )
+        val screenW = 1344
+        val screenH = 2992
+        // StowMid page-2 Weather app icon [316,1357][521,1692]
+        assertTrue(
+            NodeMatch.isWorkspaceAppIcon(
+                width = 205,
+                height = 335,
+                screenWidth = screenW,
+                screenHeight = screenH,
+                ancestorIds = workspace,
+                resourceId = null,
+                className = "android.widget.TextView",
+                text = "Weather",
+                desc = "Weather",
+            ),
+        )
+        // At a glance card [62,282][1282,528] -- not an app
+        assertFalse(
+            NodeMatch.isWorkspaceAppIcon(
+                width = 1220,
+                height = 246,
+                screenWidth = screenW,
+                screenHeight = screenH,
+                ancestorIds = smartspace,
+                resourceId = "com.google.android.apps.nexuslauncher:id/smartspace_card_pager",
+                className = "androidx.viewpager.widget.ViewPager",
+                text = null,
+                desc = "At a glance",
+            ),
+        )
+        // At a glance temp chip [97,396][215,471]
+        assertFalse(
+            NodeMatch.isWorkspaceAppIcon(
+                width = 118,
+                height = 75,
+                screenWidth = screenW,
+                screenHeight = screenH,
+                ancestorIds = smartspace,
+                resourceId = "com.google.android.apps.nexuslauncher:id/subtitle_text",
+                className = "android.widget.TextView",
+                text = "82°F",
+                desc = "Partly cloudy night, 82°F",
+            ),
+        )
+        assertFalse(
+            NodeMatch.isWorkspaceAppIcon(
+                width = 1220,
+                height = 335,
+                screenWidth = screenW,
+                screenHeight = screenH,
+                ancestorIds = workspace,
+                resourceId = null,
+                className = "com.android.launcher3.widget.LauncherAppWidgetHostView",
+                text = null,
+                desc = "Now Playing",
+            ),
+        )
+        assertTrue(NodeMatch.isWidgetContainer("com.google.android.apps.nexuslauncher:id/bc_smartspace_view"))
+        assertTrue(NodeMatch.isWidgetLabel(null, "At a glance"))
+        assertTrue(NodeMatch.isWidgetClass("com.android.launcher3.widget.LauncherAppWidgetHostView"))
+        assertTrue(NodeMatch.isAppIconSize(205, 335, screenW, screenH))
+        assertFalse(NodeMatch.isAppIconSize(1220, 246, screenW, screenH))
+        assertFalse(NodeMatch.isAppIconSize(118, 75, screenW, screenH))
+    }
+
+    @Test
+    fun workspacePage_parsesHomeScreenTalkBack() {
+        assertEquals(
+            2 to 3,
+            NodeMatch.workspacePage(null, "Gmail. Row 1, column 1 in Home screen 2 of 3"),
+        )
+        assertEquals(1 to 1, NodeMatch.workspacePage("Home screen 1 of 1", null))
+        assertNull(NodeMatch.workspacePage("Gmail", "Gmail"))
     }
 }

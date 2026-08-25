@@ -321,4 +321,99 @@ object NodeMatch {
         if (t.startsWith("Folder:", ignoreCase = true)) return null
         return t
     }
+
+    fun isWidgetContainer(resourceId: String?): Boolean {
+        val id = resourceId ?: return false
+        val tail = id.substringAfterLast('/')
+        return tail.contains("widget", ignoreCase = true) ||
+            tail.contains("smartspace", ignoreCase = true) ||
+            id.endsWith(":id/search_container_workspace")
+    }
+
+    fun isWidgetClass(className: String?): Boolean {
+        val cls = className ?: return false
+        return cls.contains("AppWidget", ignoreCase = true) ||
+            cls.contains("Smartspace", ignoreCase = true)
+    }
+
+    fun isLauncherAppIconClass(className: String?): Boolean {
+        val cls = className ?: return false
+        return cls.contains("BubbleTextView")
+    }
+
+    fun isWidgetAncestry(ancestorIds: List<String?>): Boolean =
+        ancestorIds.any(::isWidgetContainer)
+
+    fun isWidgetLabel(text: String?, desc: String?): Boolean {
+        val blob = listOf(text, desc).mapNotNull { it }.joinToString(" ").lowercase()
+        if (blob.isEmpty()) return false
+        if ("at a glance" in blob || "at-a-glance" in blob) return true
+        if ("smartspace" in blob) return true
+        return "widget" in blob
+    }
+
+    /**
+     * Pixel app icons occupy about one workspace cell. At a Glance
+     * / Weather widgets are much wider. Thin weather chips in the
+     * date row are shorter than an icon+label.
+     */
+    fun isAppIconSize(
+        width: Int,
+        height: Int,
+        screenWidth: Int,
+        screenHeight: Int,
+    ): Boolean {
+        if (width <= 0 || height <= 0) return false
+        if (screenWidth > 0 && width > screenWidth * 32 / 100) return false
+        if (screenHeight > 0 && height > screenHeight * 18 / 100) return false
+        if (width < 72 || height < 96) return false
+        val ratio = height.toFloat() / width.toFloat()
+        return ratio in 0.75f..2.4f
+    }
+
+    /**
+     * A parked *app* icon, not a widget that shares the app label
+     * (Weather vs At a Glance).
+     */
+    fun isWorkspaceAppIcon(
+        width: Int,
+        height: Int,
+        screenWidth: Int,
+        screenHeight: Int,
+        ancestorIds: List<String?>,
+        resourceId: String?,
+        className: String?,
+        text: String?,
+        desc: String?,
+    ): Boolean {
+        if (isWidgetClass(className) || isWidgetContainer(resourceId)) return false
+        if (isWidgetAncestry(ancestorIds)) return false
+        if (isWidgetLabel(text, desc)) return false
+        if (isLauncherAppIconClass(className) && screenWidth <= 0 && screenHeight <= 0) {
+            return true
+        }
+        return isAppIconSize(width, height, screenWidth, screenHeight)
+    }
+
+    /**
+     * TalkBack / launcher: "... in Home screen 2 of 3".
+     * 1-based page to total, or null.
+     */
+    fun workspacePage(text: String?, desc: String?): Pair<Int, Int>? {
+        val blob = listOf(text, desc).mapNotNull { it }.joinToString(" ")
+        val match = HOME_SCREEN_PAGE.find(blob) ?: return null
+        val page = match.groupValues[1].toIntOrNull() ?: return null
+        val total = match.groupValues[2].toIntOrNull() ?: return null
+        if (page <= 0 || total <= 0 || page > total) return null
+        return page to total
+    }
+
+    fun isDiscoverFeed(texts: List<String?>, hasWorkspaceContainer: Boolean): Boolean {
+        if (hasWorkspaceContainer) return false
+        val blob = texts.mapNotNull { it }.joinToString(" ").lowercase()
+        return "discover" in blob
+    }
+
+    private val HOME_SCREEN_PAGE =
+        Regex("""Home screen\s+(\d+)\s+of\s+(\d+)""", RegexOption.IGNORE_CASE)
 }

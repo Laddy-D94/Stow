@@ -110,7 +110,7 @@ class AccessibilityFolderApplier(
                 Log.i(TAG, "gestureFallback: created folder not named $planName")
                 return@withContext false
             }
-            if (!ensureWorkspace(svc)) return@withContext false
+            if (!stayOnWorkspace(svc)) return@withContext false
             val remaining = apps.drop(2)
             if (remaining.isNotEmpty() && !addRemaining(svc, planName, remaining)) {
                 return@withContext false
@@ -205,30 +205,172 @@ class AccessibilityFolderApplier(
         return ok
     }
 
+    /** Already on the workspace: do not HOME (HOME jumps back to page 1). */
+    private suspend fun stayOnWorkspace(svc: AccessibilityService): Boolean {
+        if (!screenOn(svc)) return false
+        if (launcherInFront(svc) && !drawerOpen(svc)) return true
+        return ensureWorkspace(svc)
+    }
+
+    /**
+     * Swipe later (then earlier) workspace pages until [hit] succeeds.
+     * Stays on the page where it hits. Never Back. HOME only to reset
+     * to the default page before scanning the other direction.
+     */
+    private suspend fun <T> scanWorkspacePages(
+        svc: AccessibilityService,
+        hit: () -> T?,
+    ): T? {
+        hit()?.let { return it }
+        if (drawerOpen(svc) || !launcherInFront(svc)) return null
+        scanPagesOneWay(svc, next = true, hit = hit)?.let { return it }
+        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+        delay(SETTLE_MS)
+        hit()?.let { return it }
+        return scanPagesOneWay(svc, next = false, hit = hit)
+    }
+
+    private suspend fun <T> scanPagesOneWay(
+        svc: AccessibilityService,
+        next: Boolean,
+        hit: () -> T?,
+    ): T? {
+        var fp = workspaceFingerprint(svc)
+        repeat(MAX_WORKSPACE_PAGES) {
+            if (!swipeWorkspacePage(svc, next)) return null
+            delay(SETTLE_MS)
+            if (!stillOnWorkspacePage(svc)) {
+                swipeWorkspacePage(svc, next = !next)
+                delay(SETTLE_MS)
+                return null
+            }
+            val nextFp = workspaceFingerprint(svc)
+            if (!WorkspacePark.pageChanged(fp, nextFp)) return null
+            hit()?.let { return it }
+            fp = nextFp
+        }
+        return null
+    }
+
+    private suspend fun swipeWorkspacePage(svc: AccessibilityService, next: Boolean): Boolean {
+        val dm = svc.resources.displayMetrics
+        val y = dm.heightPixels * 0.45f
+        val startX = if (next) dm.widthPixels * 0.85f else dm.widthPixels * 0.15f
+        val endX = if (next) dm.widthPixels * 0.15f else dm.widthPixels * 0.85f
+        return swipe(svc, startX to y, endX to y)
+    }
+
+    private fun workspaceFingerprint(svc: AccessibilityService): String {
+        val parts = visibleParkedNodes(svc).map { node ->
+            "${node.label}@${node.x},${node.y},${node.bottom}"
+        }
+        return WorkspacePark.pageFingerprint(parts)
+    }
+
+    private fun stillOnWorkspacePage(svc: AccessibilityService): Boolean {
+        val nodes = nodesOf(svc).orEmpty()
+        return WorkspacePark.stillWorkspace(
+            launcherInFront = launcherInFront(svc),
+            drawerOpen = drawerOpen(svc),
+            hasWorkspaceContainer = nodes.any { NodeMatch.isWorkspaceContainer(it.viewIdResourceName) },
+            focusedPackage = focusedPackage(svc),
+            hasParkedIcons = visibleParkedNodes(svc).isNotEmpty(),
+        )
+    }
+
+    private fun visibleParkedNodes(svc: AccessibilityService): List<WorkspacePark.SeenNode> {
+        val dm = svc.resources.displayMetrics
+        return workspaceInfos(svc).mapNotNull { info ->
+            val node = info.node
+            val label = nodeText(node) ?: nodeDesc(node) ?: return@mapNotNull null
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            val seen = WorkspacePark.SeenNode(
+                label = label,
+                width = r.width(),
+                height = r.height(),
+                bottom = r.bottom,
+                x = r.exactCenterX(),
+                y = r.exactCenterY(),
+                ancestorIds = info.ancestorIds,
+                resourceId = node.viewIdResourceName,
+                className = node.className?.toString(),
+                text = nodeText(node),
+                desc = nodeDesc(node),
+            )
+            if (!WorkspacePark.isParkedApp(seen, dm.widthPixels, dm.heightPixels)) return@mapNotNull null
+            seen
+        }
+    }
+
+    private suspend fun landOnPageWithCreatePair(
+        svc: AccessibilityService,
+        apps: List<ComponentRef>,
+    ): Boolean {
+        val wanted = apps.map(labelOf).distinct()
+        val dm = svc.resources.displayMetrics
+        fun pairHere(): Boolean =
+            WorkspacePark.createPair(
+                wanted,
+                listOf(visibleParkedNodes(svc)),
+                dm.widthPixels,
+                dm.heightPixels,
+            ) != null
+        if (pairHere()) return true
+        return scanWorkspacePages(svc) { if (pairHere()) true else null } == true
+    }
+
+    private suspend fun findWorkspaceIconAcrossPages(
+        svc: AccessibilityService,
+        label: String,
+        excluding: AccessibilityNodeInfo? = null,
+        skipDock: Boolean = true,
+    ): AccessibilityNodeInfo? {
+        val dm = svc.resources.displayMetrics
+        return scanWorkspacePages(svc) {
+            findWorkspaceIcon(
+                workspaceInfos(svc),
+                label,
+                excluding = excluding,
+                allAppsClosed = !drawerOpen(svc),
+                skipDock = skipDock,
+                screenHeight = dm.heightPixels,
+                screenWidth = dm.widthPixels,
+            )
+        }
+    }
+
     private suspend fun ensureTwoWorkspaceIcons(
         svc: AccessibilityService,
         apps: List<ComponentRef>,
     ): Pair<AccessibilityNodeInfo, AccessibilityNodeInfo>? {
         val found = mutableListOf<AccessibilityNodeInfo>()
         val used = mutableSetOf<String>()
+        if (!ensureWorkspace(svc)) return null
+        landOnPageWithCreatePair(svc, apps)
         for (app in apps) {
             if (found.size >= 2) break
-            if (!ensureWorkspace(svc)) return null
+            if (!stayOnWorkspace(svc)) return null
             val label = labelOf(app)
             if (!used.add(label)) continue
-            val h = svc.resources.displayMetrics.heightPixels
-            val tree = workspaceInfos(svc)
+            val dm = svc.resources.displayMetrics
             val existing = findWorkspaceIcon(
-                tree,
+                workspaceInfos(svc),
                 label,
                 excluding = found.getOrNull(0),
                 allAppsClosed = true,
                 skipDock = true,
-                screenHeight = h,
-            )
+                screenHeight = dm.heightPixels,
+                screenWidth = dm.widthPixels,
+            ) ?: if (found.isEmpty()) {
+                findWorkspaceIconAcrossPages(svc, label, found.getOrNull(0), skipDock = true)
+            } else {
+                null
+            }
             if (existing != null) {
                 if (farFromFound(found, existing)) {
                     found += existing
+                    Log.i(TAG, "ensureTwo: $label already on workspace")
                 } else {
                     Log.i(TAG, "ensureTwo: skip $label too close to pair")
                 }
@@ -245,8 +387,9 @@ class AccessibilityFolderApplier(
                 excluding = found.getOrNull(0),
                 allAppsClosed = true,
                 skipDock = true,
-                screenHeight = h,
-            )
+                screenHeight = dm.heightPixels,
+                screenWidth = dm.widthPixels,
+            ) ?: findWorkspaceIconAcrossPages(svc, label, found.getOrNull(0), skipDock = true)
             if (parked != null && farFromFound(found, parked)) {
                 found += parked
             } else {
@@ -274,9 +417,13 @@ class AccessibilityFolderApplier(
     private suspend fun parkFromDrawer(svc: AccessibilityService, app: ComponentRef): Boolean {
         val label = labelOf(app)
         dismissShade(svc)
-        if (!ensureWorkspace(svc)) return false
+        if (!stayOnWorkspace(svc)) return false
         if (awaitIconOnWorkspace(svc, label, ALREADY_ON_HOME_POLLS)) {
             Log.i(TAG, "parkFromDrawer: $label already on workspace")
+            return true
+        }
+        if (findWorkspaceIconAcrossPages(svc, label) != null) {
+            Log.i(TAG, "parkFromDrawer: $label already on another workspace page")
             return true
         }
         if (!openAppDrawer(svc)) return false
@@ -336,7 +483,13 @@ class AccessibilityFolderApplier(
                 delay(PARK_VERIFY_POLL_MS)
             }
         }
-        return !drawerOpen(svc) && iconOnWorkspace(svc, label)
+        if (!drawerOpen(svc) && iconOnWorkspace(svc, label)) return true
+        val other = findWorkspaceIconAcrossPages(svc, label)
+        if (other != null) {
+            Log.i(TAG, "parkFromDrawer: $label on other workspace page after park")
+            return true
+        }
+        return false
     }
 
     private fun workspaceTreeStripped(svc: AccessibilityService, screenHeight: Int): Boolean {
@@ -458,15 +611,39 @@ class AccessibilityFolderApplier(
         var infos = workspaceInfos(svc)
         val h = svc.resources.displayMetrics.heightPixels
         var folder = findFolder(infos.map { it.node }, planName, h) ?: return false
-        var icon = findWorkspaceIcon(infos, labelOf(app), excluding = folder, allAppsClosed = true)
+        val dm = svc.resources.displayMetrics
+        var icon = findWorkspaceIcon(
+            infos,
+            labelOf(app),
+            excluding = folder,
+            allAppsClosed = true,
+            skipDock = true,
+            screenHeight = dm.heightPixels,
+            screenWidth = dm.widthPixels,
+        )
         val label = labelOf(app)
         if (icon == null) {
+            icon = findWorkspaceIconAcrossPages(svc, label, excluding = folder, skipDock = true)
+        }
+        if (icon == null) {
             if (!parkFromDrawer(svc, app)) return false
-            if (!awaitParkedOnWorkspace(svc, label)) return false
-            if (!ensureWorkspace(svc)) return false
+            // parkFromDrawer already waited after a true Add-to-home.
+            // HOME here would leave an other-page park.
+            if (!iconOnWorkspace(svc, label)) {
+                if (!awaitParkedOnWorkspace(svc, label)) return false
+            }
+            if (!stayOnWorkspace(svc)) return false
             infos = workspaceInfos(svc)
             folder = findFolder(infos.map { it.node }, planName, h) ?: return false
-            icon = findWorkspaceIcon(infos, label, excluding = folder, allAppsClosed = true)
+            icon = findWorkspaceIcon(
+                infos,
+                label,
+                excluding = folder,
+                allAppsClosed = true,
+                skipDock = true,
+                screenHeight = dm.heightPixels,
+                screenWidth = dm.widthPixels,
+            ) ?: findWorkspaceIconAcrossPages(svc, label, excluding = folder, skipDock = true)
         }
         if (icon == null || !iconOnWorkspace(svc, label)) {
             Log.i(TAG, "dragAppIntoFolder: skip Move item, $label not on workspace")
@@ -699,7 +876,7 @@ class AccessibilityFolderApplier(
             return click(add)
         }
         if (!allowDragFallback) return false
-        if (!ensureWorkspace(svc)) return false
+        if (!stayOnWorkspace(svc)) return false
         var added = 0
         var skipped = 0
         for (app in remaining) {
@@ -721,7 +898,7 @@ class AccessibilityFolderApplier(
         planName: String,
         apps: List<ComponentRef>,
     ): Boolean {
-        if (!ensureWorkspace(svc)) return false
+        if (!stayOnWorkspace(svc)) return false
         val h = svc.resources.displayMetrics.heightPixels
         if (findFolder(workspaceNodes(svc), planName, h) == null) return false
         for (app in apps) {
@@ -791,12 +968,17 @@ class AccessibilityFolderApplier(
         )
     }
 
-    private fun iconOnWorkspace(svc: AccessibilityService, label: String): Boolean =
-        findWorkspaceIcon(
+    private fun iconOnWorkspace(svc: AccessibilityService, label: String): Boolean {
+        val dm = svc.resources.displayMetrics
+        return findWorkspaceIcon(
             workspaceInfos(svc),
             label,
             allAppsClosed = !drawerOpen(svc),
+            skipDock = true,
+            screenHeight = dm.heightPixels,
+            screenWidth = dm.widthPixels,
         ) != null
+    }
 
     private fun folderVisible(svc: AccessibilityService, planName: String): Boolean {
         val h = svc.resources.displayMetrics.heightPixels
@@ -1185,6 +1367,7 @@ class AccessibilityFolderApplier(
         private const val FOLDER_SETTLE_MS = 800L
         private const val CREATED_FOLDER_POLL_MS = 350L
         private const val CREATED_FOLDER_POLLS = 10
+        private const val MAX_WORKSPACE_PAGES = 6
         private val manageAppsLabels = listOf("Manage apps", "Add apps")
         private val allAppsLabels = listOf("All apps", "Apps")
 
@@ -1446,6 +1629,7 @@ class AccessibilityFolderApplier(
             allAppsClosed: Boolean = false,
             skipDock: Boolean = false,
             screenHeight: Int = 0,
+            screenWidth: Int = 0,
         ): AccessibilityNodeInfo? =
             infos.firstOrNull { info ->
                 val node = info.node
@@ -1455,10 +1639,24 @@ class AccessibilityFolderApplier(
                 if (!NodeMatch.isParkedOnWorkspace(info.ancestorIds, allAppsClosed)) {
                     return@firstOrNull false
                 }
-                if (skipDock && screenHeight > 0) {
-                    val r = Rect()
-                    node.getBoundsInScreen(r)
-                    if (NodeMatch.isDockBand(r.bottom, screenHeight)) return@firstOrNull false
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                if (skipDock && screenHeight > 0 && NodeMatch.isDockBand(r.bottom, screenHeight)) {
+                    return@firstOrNull false
+                }
+                if (!NodeMatch.isWorkspaceAppIcon(
+                        width = r.width(),
+                        height = r.height(),
+                        screenWidth = screenWidth,
+                        screenHeight = screenHeight,
+                        ancestorIds = info.ancestorIds,
+                        resourceId = node.viewIdResourceName,
+                        className = node.className?.toString(),
+                        text = nodeText(node),
+                        desc = nodeDesc(node),
+                    )
+                ) {
+                    return@firstOrNull false
                 }
                 true
             }?.node
