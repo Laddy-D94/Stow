@@ -32,12 +32,22 @@ class ApplyQueue(
             return PlanOutcome.Skipped(name, planId)
         }
         val apps = item.appsToAdd
+        // MERGE: driver must fail-close when added=0 and missing is
+        // nonempty. folder-found-only is not success -- never "merged N".
         val applied = if (item.action == ReviewAction.MERGE) {
             driver.mergeInto(name, apps) || driver.mergeInto(name, apps)
         } else {
             driver.folderCreator(name, apps) ||
                 driver.folderCreator(name, apps) ||
                 driver.gestureFallback(name, apps)
+        }
+        if (item.action == ReviewAction.MERGE) {
+            val mergeResult = MergeApply.outcome(name, planId, applied, apps.size)
+            if (mergeResult is PlanOutcome.Failed) return mergeResult
+            if (verifyEnabled && !driver.verify(name, item.verifyPackages())) {
+                return PlanOutcome.Failed(name, "verify failed", planId)
+            }
+            return mergeResult
         }
         if (!applied) {
             return PlanOutcome.Failed(name, "native apply failed", planId)

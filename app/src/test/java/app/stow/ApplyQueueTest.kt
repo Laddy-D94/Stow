@@ -83,6 +83,22 @@ class ApplyQueueTest {
     }
 
     @Test
+    fun mergeAddedZero_isFailed_notMerged() {
+        // mergeInto false is the added=0 / missing-nonempty fail-closed path.
+        val driver = FakeApplyDriver(failFirstNMerges = 2)
+        val item = prepared("StowTest", ReviewAction.MERGE, appsToAdd = listOf(cash))
+        val result = runQueue(items = listOf(item), driver = driver)
+        assertEquals(
+            listOf(PlanOutcome.Failed("StowTest", "native apply failed", "plan-StowTest")),
+            result.outcomes,
+        )
+        assertTrue(result.outcomes.none { it is PlanOutcome.Merged })
+        assertEquals(2, driver.mergeIntoCalls.size)
+        assertTrue(driver.folderCreatorCalls.isEmpty())
+        assertTrue(driver.gestureFallbackCalls.isEmpty())
+    }
+
+    @Test
     fun mergeFailsTwice_isFailed_doesNotCreate() {
         val driver = FakeApplyDriver(failFirstNMerges = 2)
         val item = prepared("Finance", ReviewAction.MERGE, appsToAdd = listOf(cash))

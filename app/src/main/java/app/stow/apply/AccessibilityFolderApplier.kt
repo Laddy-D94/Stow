@@ -150,7 +150,12 @@ class AccessibilityFolderApplier(
                     Log.i(TAG, "mergeInto: skip ${labelOf(app)}")
                 }
             }
-            Log.i(TAG, "mergeInto: added=$added skipped=$skipped")
+            val folderFound = folderNamed(svc, planName)
+            Log.i(TAG, "mergeInto: added=$added skipped=$skipped folder=$folderFound")
+            if (!MergeApply.succeeded(added, missing.size, folderFound)) {
+                Log.i(TAG, "mergeInto: fail-closed added=$added missing=${missing.size}")
+                return@withContext false
+            }
             if (!sweepParkedIcons(svc, planName, missing)) return@withContext false
             return@withContext folderNamed(svc, planName)
         }
@@ -298,32 +303,51 @@ class AccessibilityFolderApplier(
             return false
         }
         delay(PARK_SETTLE_MS)
-        // All Apps stays up after Add to home; shade can also steal focus.
-        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-        delay(200L)
-        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-        val ready = withTimeoutOrNull(8_000L) { awaitHomeWithoutAllApps(svc) }
-        if (ready != true) {
-            Log.i(TAG, "parkFromDrawer: home not ready after add $label")
-            return false
-        }
-        delay(WORKSPACE_SETTLE_MS)
-        val onHome = awaitIconOnWorkspace(svc, label, WORKSPACE_POLLS)
+        val onHome = awaitParkedOnWorkspace(svc, label)
         if (!onHome) logWorkspaceMiss(svc, label)
         return onHome
     }
 
-    private suspend fun awaitHomeWithoutAllApps(svc: AccessibilityService): Boolean {
-        repeat(HOME_POLLS) {
-            delay(HOME_POLL_MS)
-            if (launcherInFront(svc) && !drawerOpen(svc)) return true
+    /**
+     * After Add to home, Pixel often keeps All Apps up or strips the
+     * a11y tree (dock only). Poll until the icon is actually on the
+     * workspace. HOME refreshes the tree -- never Back (Back can undo
+     * the add). Same class of wait as nameCreatedFolder.
+     */
+    private suspend fun awaitParkedOnWorkspace(
+        svc: AccessibilityService,
+        label: String,
+    ): Boolean {
+        val h = svc.resources.displayMetrics.heightPixels
+        repeat(PARK_VERIFY_POLLS) { attempt ->
+            if (!drawerOpen(svc) && iconOnWorkspace(svc, label)) {
+                Log.i(TAG, "parkFromDrawer: $label on workspace attempt=$attempt")
+                return true
+            }
+            val stripped = workspaceTreeStripped(svc, h)
+            Log.i(
+                TAG,
+                "parkFromDrawer: waiting $label attempt=$attempt drawer=${drawerOpen(svc)} stripped=$stripped",
+            )
             svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-            if (!launcherInFront(svc)) {
-                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            if (stripped || drawerOpen(svc) || !launcherInFront(svc)) {
+                delay(SETTLE_MS)
+            } else {
+                delay(PARK_VERIFY_POLL_MS)
             }
         }
-        return ensureWorkspace(svc)
+        return !drawerOpen(svc) && iconOnWorkspace(svc, label)
+    }
+
+    private fun workspaceTreeStripped(svc: AccessibilityService, screenHeight: Int): Boolean {
+        val bottoms = workspaceNodes(svc)
+            .filter { isGenericFolderNode(it) && hasVisibleBounds(it) }
+            .map { node ->
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                r.bottom
+            }
+        return !NodeMatch.workspaceFolderVisible(bottoms, screenHeight)
     }
 
     private suspend fun awaitIconOnWorkspace(
@@ -435,14 +459,19 @@ class AccessibilityFolderApplier(
         val h = svc.resources.displayMetrics.heightPixels
         var folder = findFolder(infos.map { it.node }, planName, h) ?: return false
         var icon = findWorkspaceIcon(infos, labelOf(app), excluding = folder, allAppsClosed = true)
+        val label = labelOf(app)
         if (icon == null) {
             if (!parkFromDrawer(svc, app)) return false
+            if (!awaitParkedOnWorkspace(svc, label)) return false
             if (!ensureWorkspace(svc)) return false
             infos = workspaceInfos(svc)
             folder = findFolder(infos.map { it.node }, planName, h) ?: return false
-            icon = findWorkspaceIcon(infos, labelOf(app), excluding = folder, allAppsClosed = true) ?: return false
+            icon = findWorkspaceIcon(infos, label, excluding = folder, allAppsClosed = true)
         }
-        val label = labelOf(app)
+        if (icon == null || !iconOnWorkspace(svc, label)) {
+            Log.i(TAG, "dragAppIntoFolder: skip Move item, $label not on workspace")
+            return false
+        }
         val added = addToFolderByA11yMove(svc, icon, planName)
         delay(SETTLE_MS)
         val stillParked = iconOnWorkspace(svc, label)
@@ -681,8 +710,10 @@ class AccessibilityFolderApplier(
                 Log.i(TAG, "addRemaining: skip ${labelOf(app)}")
             }
         }
-        Log.i(TAG, "addRemaining: added=$added skipped=$skipped folder=${folderNamed(svc, planName)}")
-        return folderNamed(svc, planName)
+        val folderFound = folderNamed(svc, planName)
+        Log.i(TAG, "addRemaining: added=$added skipped=$skipped folder=$folderFound")
+        if (!MergeApply.succeeded(added, remaining.size, folderFound)) return false
+        return folderFound
     }
 
     private suspend fun sweepParkedIcons(
@@ -1135,12 +1166,11 @@ class AccessibilityFolderApplier(
         private const val SETTLE_MS = 400L
         private const val DRAWER_SETTLE_MS = 500L
         private const val PARK_SETTLE_MS = 800L
-        private const val WORKSPACE_SETTLE_MS = 700L
         private const val WORKSPACE_POLL_MS = 200L
         private const val WORKSPACE_POLLS = 15
         private const val ALREADY_ON_HOME_POLLS = 3
-        private const val HOME_POLL_MS = 150L
-        private const val HOME_POLLS = 20
+        private const val PARK_VERIFY_POLL_MS = 350L
+        private const val PARK_VERIFY_POLLS = 24
         private const val PICKUP_MS = 500L
         private const val MOVE_MS = 350L
         private const val DROP_MS = 80L
