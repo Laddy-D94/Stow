@@ -458,6 +458,79 @@ class NodeMatchTest {
     }
 
     @Test
+    fun folderContentLabel_skipsMagnificationAndNotificationJunk() {
+        assertEquals(
+            null,
+            NodeMatch.folderContentLabel("Tap a feature to start using it:", null, "StowTest"),
+        )
+        assertEquals(null, NodeMatch.folderContentLabel("Magnification", null, "StowTest"))
+        assertEquals(
+            null,
+            NodeMatch.folderContentLabel("44816 from Messages and 5 more", null, "StowTest"),
+        )
+        assertEquals("Settings", NodeMatch.folderContentLabel("Settings", null, "StowTest"))
+        assertEquals("VLC", NodeMatch.folderContentLabel("VLC", null, "StowTest"))
+        assertEquals("Discord", NodeMatch.folderContentLabel("Discord", null, "StowTest"))
+        assertEquals("Messages", NodeMatch.folderContentLabel("Messages", null, "StowTest"))
+    }
+
+    @Test
+    fun overlayChrome_isSystemUiOrAccessibility_notLauncher() {
+        assertTrue(NodeMatch.isLauncherPackage("com.google.android.apps.nexuslauncher"))
+        assertFalse(NodeMatch.isOverlayChromePackage("com.google.android.apps.nexuslauncher"))
+        assertTrue(NodeMatch.isOverlayChromePackage("com.android.systemui"))
+        assertTrue(NodeMatch.isOverlayChromePackage("com.android.settings"))
+        assertTrue(NodeMatch.isOverlayChromePackage("com.google.android.marvin.talkback"))
+        assertTrue(NodeMatch.isOverlayChromePackage("com.google.android.accessibility.switchaccess"))
+        assertFalse(NodeMatch.isOverlayChromePackage(null))
+        assertFalse(NodeMatch.isOverlayChromePackage("com.android.chrome"))
+    }
+
+    @Test
+    fun junkFolderMemberLabel_matchesMustangOverlayPoison() {
+        assertTrue(NodeMatch.isJunkFolderMemberLabel("Magnification"))
+        assertTrue(NodeMatch.isJunkFolderMemberLabel("Tap a feature to start using it:"))
+        assertTrue(NodeMatch.isJunkFolderMemberLabel("44816 from Messages and 5 more"))
+        assertFalse(NodeMatch.isJunkFolderMemberLabel("Messages"))
+        assertFalse(NodeMatch.isJunkFolderMemberLabel("Chrome"))
+        assertFalse(NodeMatch.isJunkFolderMemberLabel("Calculator"))
+        assertFalse(NodeMatch.isJunkFolderMemberLabel(null))
+    }
+
+    @Test
+    fun magnificationOverlayLabel_isTutorialOnly_notNotificationOrMagWord() {
+        assertTrue(NodeMatch.isMagnificationOverlayLabel("Tap a feature to start using it:"))
+        assertFalse(NodeMatch.isMagnificationOverlayLabel("Accessibility button"))
+        assertFalse(NodeMatch.isMagnificationOverlayLabel("Accessibility button, double tap to activate"))
+        assertFalse(NodeMatch.isMagnificationOverlayLabel("Magnification"))
+        assertFalse(NodeMatch.isMagnificationOverlayLabel("44816 from Messages and 5 more"))
+        assertFalse(NodeMatch.isMagnificationOverlayLabel("Messages"))
+        assertFalse(NodeMatch.isMagnificationOverlayLabel(null))
+        assertTrue(NodeMatch.isJunkFolderMemberLabel("Accessibility button"))
+        assertFalse(
+            NodeMatch.isActionableMagnificationTutorial(
+                text = "Tap a feature to start using it:",
+                desc = null,
+                packageName = "com.google.android.apps.nexuslauncher",
+            ),
+        )
+        assertFalse(
+            NodeMatch.isActionableMagnificationTutorial(
+                text = "Tap a feature to start using it:",
+                desc = null,
+                packageName = null,
+            ),
+        )
+        assertTrue(
+            NodeMatch.isActionableMagnificationTutorial(
+                text = "Tap a feature to start using it:",
+                desc = null,
+                packageName = "com.android.settings",
+            ),
+        )
+    }
+
+    @Test
     fun renamedFolderEdit_withoutHint_isFolderNameEdit() {
         assertTrue(
             NodeMatch.isFolderNameEdit(

@@ -150,14 +150,14 @@ class AccessibilityFolderApplier(
                     Log.i(TAG, "mergeInto: skip ${labelOf(app)}")
                 }
             }
-            val folderFound = folderNamed(svc, planName)
+            val folderFound = findFolderOnWorkspace(svc, planName, "mergeInto result") != null
             Log.i(TAG, "mergeInto: added=$added skipped=$skipped folder=$folderFound")
             if (!MergeApply.succeeded(added, missing.size, folderFound)) {
                 Log.i(TAG, "mergeInto: fail-closed added=$added missing=${missing.size}")
                 return@withContext false
             }
             if (!sweepParkedIcons(svc, planName, missing)) return@withContext false
-            return@withContext folderNamed(svc, planName)
+            return@withContext findFolderOnWorkspace(svc, planName, "mergeInto verify") != null
         }
 
     override suspend fun verify(planName: String, packages: Set<String>): Boolean =
@@ -320,6 +320,44 @@ class AccessibilityFolderApplier(
         return scanWorkspacePages(svc) { if (pairHere()) true else null } == true
     }
 
+    /**
+     * MERGE: empty tree after a bad BACK is not fatal. Shade + HOME
+     * then ensureWorkspace so park / page-scan can see StowTest.
+     */
+    private suspend fun restoreWorkspaceForMerge(
+        svc: AccessibilityService,
+        why: String,
+    ): Boolean {
+        if (stayOnWorkspace(svc)) return true
+        Log.i(TAG, "restoreWorkspace: $why HOME")
+        dismissShade(svc)
+        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+        delay(SETTLE_MS)
+        if (stayOnWorkspace(svc)) return true
+        val ok = ensureWorkspace(svc)
+        Log.i(TAG, "restoreWorkspace: $why ensure=$ok")
+        return ok
+    }
+
+    private suspend fun findParkedWorkspaceIcon(
+        svc: AccessibilityService,
+        label: String,
+        folder: AccessibilityNodeInfo?,
+    ): AccessibilityNodeInfo? {
+        val dm = svc.resources.displayMetrics
+        val onPage = findWorkspaceIcon(
+            workspaceInfos(svc),
+            label,
+            excluding = folder,
+            allAppsClosed = true,
+            skipDock = true,
+            screenHeight = dm.heightPixels,
+            screenWidth = dm.widthPixels,
+        )
+        if (onPage != null) return onPage
+        return findWorkspaceIconAcrossPages(svc, label, excluding = folder, skipDock = true)
+    }
+
     private suspend fun findWorkspaceIconAcrossPages(
         svc: AccessibilityService,
         label: String,
@@ -417,7 +455,10 @@ class AccessibilityFolderApplier(
     private suspend fun parkFromDrawer(svc: AccessibilityService, app: ComponentRef): Boolean {
         val label = labelOf(app)
         dismissShade(svc)
-        if (!stayOnWorkspace(svc)) return false
+        if (!restoreWorkspaceForMerge(svc, "parkFromDrawer $label")) {
+            Log.i(TAG, "parkFromDrawer: stayOnWorkspace false for $label")
+            return false
+        }
         if (awaitIconOnWorkspace(svc, label, ALREADY_ON_HOME_POLLS)) {
             Log.i(TAG, "parkFromDrawer: $label already on workspace")
             return true
@@ -596,11 +637,25 @@ class AccessibilityFolderApplier(
         planName: String,
         apps: List<ComponentRef>,
     ): Boolean {
-        val h = svc.resources.displayMetrics.heightPixels
-        val folder = findFolder(nodesOf(svc).orEmpty(), planName, h) ?: return false
-        if (!click(folder)) return false
+        Log.i(TAG, "addViaManageApps: enter $planName apps=${apps.map(labelOf)}")
+        val folder = findFolderOnWorkspace(svc, planName, "addViaManageApps")
+        if (folder == null) {
+            Log.i(TAG, "addViaManageApps: exit $planName fail=findFolder")
+            return false
+        }
+        if (!click(folder)) {
+            Log.i(TAG, "addViaManageApps: exit $planName fail=clickFolder")
+            return false
+        }
         delay(SETTLE_MS)
-        return addRemaining(svc, planName, apps, allowDragFallback = false)
+        val ok = addRemaining(svc, planName, apps, allowDragFallback = false)
+        if (!ok) {
+            // Sheet is still open. BACK would leave the page / strip the
+            // closed-folder icon; close via scrim so findFolder can see it.
+            ensureFolderClosed(svc)
+        }
+        Log.i(TAG, "addViaManageApps: exit $planName ok=$ok")
+        return ok
     }
 
     private suspend fun dragAppIntoFolder(
@@ -608,44 +663,36 @@ class AccessibilityFolderApplier(
         planName: String,
         app: ComponentRef,
     ): Boolean {
-        var infos = workspaceInfos(svc)
-        val h = svc.resources.displayMetrics.heightPixels
-        var folder = findFolder(infos.map { it.node }, planName, h) ?: return false
-        val dm = svc.resources.displayMetrics
-        var icon = findWorkspaceIcon(
-            infos,
-            labelOf(app),
-            excluding = folder,
-            allAppsClosed = true,
-            skipDock = true,
-            screenHeight = dm.heightPixels,
-            screenWidth = dm.widthPixels,
-        )
         val label = labelOf(app)
+        if (!restoreWorkspaceForMerge(svc, "dragAppIntoFolder $label")) {
+            Log.i(TAG, "dragAppIntoFolder: no workspace for $label")
+            return false
+        }
+        var folder = findFolderOnWorkspace(svc, planName, "dragAppIntoFolder before park")
+            ?: return false
+        var icon = findParkedWorkspaceIcon(svc, label, folder)
         if (icon == null) {
-            icon = findWorkspaceIconAcrossPages(svc, label, excluding = folder, skipDock = true)
+            if (!restoreWorkspaceForMerge(svc, "rescan parked $label")) return false
+            folder = findFolderOnWorkspace(svc, planName, "dragAppIntoFolder rescan")
+                ?: return false
+            icon = findParkedWorkspaceIcon(svc, label, folder)
         }
         if (icon == null) {
             if (!parkFromDrawer(svc, app)) return false
             // parkFromDrawer already waited after a true Add-to-home.
             // HOME here would leave an other-page park.
             if (!iconOnWorkspace(svc, label)) {
-                if (!awaitParkedOnWorkspace(svc, label)) return false
+                if (!awaitParkedOnWorkspace(svc, label)) {
+                    icon = findParkedWorkspaceIcon(svc, label, folder = null)
+                    if (icon == null) return false
+                }
             }
-            if (!stayOnWorkspace(svc)) return false
-            infos = workspaceInfos(svc)
-            folder = findFolder(infos.map { it.node }, planName, h) ?: return false
-            icon = findWorkspaceIcon(
-                infos,
-                label,
-                excluding = folder,
-                allAppsClosed = true,
-                skipDock = true,
-                screenHeight = dm.heightPixels,
-                screenWidth = dm.widthPixels,
-            ) ?: findWorkspaceIconAcrossPages(svc, label, excluding = folder, skipDock = true)
+            if (!restoreWorkspaceForMerge(svc, "after park $label")) return false
+            folder = findFolderOnWorkspace(svc, planName, "dragAppIntoFolder after park")
+                ?: return false
+            icon = findParkedWorkspaceIcon(svc, label, folder)
         }
-        if (icon == null || !iconOnWorkspace(svc, label)) {
+        if (icon == null) {
             Log.i(TAG, "dragAppIntoFolder: skip Move item, $label not on workspace")
             return false
         }
@@ -875,7 +922,10 @@ class AccessibilityFolderApplier(
             val add = nodesOf(svc)?.firstOrNull(::isAddNode) ?: return false
             return click(add)
         }
-        if (!allowDragFallback) return false
+        if (!allowDragFallback) {
+            Log.i(TAG, "addViaManageApps: no Manage apps for $planName")
+            return false
+        }
         if (!stayOnWorkspace(svc)) return false
         var added = 0
         var skipped = 0
@@ -990,14 +1040,104 @@ class AccessibilityFolderApplier(
         return findFolder(workspaceNodes(svc), planName, h) != null
     }
 
+    /**
+     * MERGE folder lookup for the *closed* workspace icon.
+     * An open sheet hides that icon (name is an EditText). After
+     * Manage-apps failure the sheet is still open — close it, then
+     * wait out Pixel's stripped (dock-only) tree. MERGE never BACKs
+     * for Magnification — Hands Mag=0 still had leftover tutorial
+     * strings in the tree. Shade/scrim only; log matches.
+     */
+    private suspend fun findFolderOnWorkspace(
+        svc: AccessibilityService,
+        planName: String,
+        reason: String,
+    ): AccessibilityNodeInfo? {
+        val h = svc.resources.displayMetrics.heightPixels
+        if (isOpenFolderSheet(nodesOfAllWindows(svc), planName)) {
+            Log.i(TAG, "findFolder: $planName sheet open ($reason); closing")
+            ensureFolderClosed(svc)
+        }
+        findFolder(workspaceNodes(svc), planName, h)?.let { return it }
+        logTutorialLikeNodes(svc, reason)
+        if (!stayOnWorkspace(svc)) {
+            restoreWorkspaceForMerge(svc, "findFolder $reason")
+            findFolder(workspaceNodes(svc), planName, h)?.let { return it }
+        }
+        val bottoms = workspaceNodes(svc)
+            .filter { isGenericFolderNode(it) && hasVisibleBounds(it) }
+            .map { node ->
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                r.bottom
+            }
+        val stripped = !NodeMatch.workspaceFolderVisible(bottoms, h)
+        if (stripped) {
+            repeat(CREATED_FOLDER_POLLS) { attempt ->
+                findFolder(workspaceNodes(svc), planName, h)?.let { return it }
+                Log.i(TAG, "findFolder: waiting $planName ($reason) attempt=$attempt stripped=true")
+                if (attempt > 0) {
+                    svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                    delay(SETTLE_MS)
+                } else {
+                    delay(CREATED_FOLDER_POLL_MS)
+                }
+            }
+            findFolder(workspaceNodes(svc), planName, h)?.let { return it }
+        }
+        findFolderAcrossPages(svc, planName, reason)?.let { return it }
+        Log.i(
+            TAG,
+            "findFolder: miss $planName ($reason) sheet=${isOpenFolderSheet(nodesOfAllWindows(svc), planName)} " +
+                "sigs=${folderSignatures(svc)}",
+        )
+        return null
+    }
+
+    /** StowTest may be on another page after a false BACK or park HOME. */
+    private suspend fun findFolderAcrossPages(
+        svc: AccessibilityService,
+        planName: String,
+        reason: String,
+    ): AccessibilityNodeInfo? {
+        val h = svc.resources.displayMetrics.heightPixels
+        val found = scanWorkspacePages(svc) {
+            findFolder(workspaceNodes(svc), planName, h)
+        }
+        if (found != null) {
+            Log.i(TAG, "findFolder: $planName on other workspace page ($reason)")
+        }
+        return found
+    }
+
+    /**
+     * Hands Mag=0 still had "tap a feature…" in the tree. Log the
+     * exact node; never BACK (that leaves the StowTest page).
+     */
+    private fun logTutorialLikeNodes(svc: AccessibilityService, reason: String) {
+        val hits = nodesOfAllWindows(svc).mapNotNull { node ->
+            val text = nodeText(node)
+            val desc = nodeDesc(node)
+            val pkg = node.packageName?.toString()
+            val actionable = NodeMatch.isActionableMagnificationTutorial(text, desc, pkg)
+            val leftover = NodeMatch.isMagnificationOverlayLabel(text) ||
+                NodeMatch.isMagnificationOverlayLabel(desc)
+            if (!leftover && !actionable) return@mapNotNull null
+            "pkg=$pkg text=$text desc=$desc actionable=$actionable"
+        }
+        if (hits.isNotEmpty()) {
+            Log.i(TAG, "findFolder: tutorial-like leftover ($reason) $hits (no BACK)")
+        }
+    }
+
     private suspend fun folderMemberLabels(
         svc: AccessibilityService,
         planName: String,
     ): Set<String> {
         var tree = nodesOfAllWindows(svc)
         if (!isOpenFolderSheet(tree, planName)) {
-            val h = svc.resources.displayMetrics.heightPixels
-            val folder = findFolder(workspaceNodes(svc), planName, h) ?: return emptySet()
+            val folder = findFolderOnWorkspace(svc, planName, "folderMemberLabels")
+                ?: return emptySet()
             dismissShade(svc)
             val opened = click(folder)
             if (!opened || !isOpenFolderSheet(nodesOfAllWindows(svc), planName)) {
@@ -1025,7 +1165,10 @@ class AccessibilityFolderApplier(
         field?.getBoundsInScreen(fieldBounds)
         return tree.mapNotNull { node ->
             if (isNameFieldNode(node)) return@mapNotNull null
-            if (NodeMatch.isImePackage(node.packageName?.toString())) return@mapNotNull null
+            val pkg = node.packageName?.toString()
+            if (NodeMatch.isImePackage(pkg)) return@mapNotNull null
+            if (NodeMatch.isOverlayChromePackage(pkg)) return@mapNotNull null
+            if (pkg != null && !NodeMatch.isLauncherPackage(pkg)) return@mapNotNull null
             val r = Rect()
             node.getBoundsInScreen(r)
             val inContent = contentBounds.width() > 0 &&
@@ -1529,7 +1672,11 @@ class AccessibilityFolderApplier(
             planName: String,
             screenHeight: Int = 0,
         ): AccessibilityNodeInfo? {
-            val hits = nodes.filter { isFolderNode(it, planName) && hasVisibleBounds(it) }
+            val hits = nodes.filter { node ->
+                isFolderNode(node, planName) &&
+                    hasVisibleBounds(node) &&
+                    !NodeMatch.isOverlayChromePackage(node.packageName?.toString())
+            }
             if (hits.isEmpty()) return null
             if (screenHeight <= 0) return hits.firstOrNull()
             return hits.firstOrNull { node ->
