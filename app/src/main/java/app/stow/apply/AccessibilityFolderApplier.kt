@@ -134,13 +134,11 @@ class AccessibilityFolderApplier(
             if (!ensureWorkspace(svc)) return@withContext false
             if (apps.isEmpty()) return@withContext true
             dismissShade(svc)
-            dismissOverlayChrome(svc)
             val already = folderMemberLabels(svc, planName)
             val missing = apps.filter { labelOf(it) !in already }
             Log.i(TAG, "mergeInto: $planName already=$already missing=${missing.map(labelOf)}")
             if (missing.isEmpty()) return@withContext true
             if (addViaManageApps(svc, planName, missing)) return@withContext true
-            dismissOverlayChrome(svc)
             if (!ensureWorkspace(svc)) return@withContext false
             var added = 0
             var skipped = 0
@@ -152,14 +150,14 @@ class AccessibilityFolderApplier(
                     Log.i(TAG, "mergeInto: skip ${labelOf(app)}")
                 }
             }
-            val folderFound = folderNamed(svc, planName)
+            val folderFound = findFolderOnWorkspace(svc, planName, "mergeInto result") != null
             Log.i(TAG, "mergeInto: added=$added skipped=$skipped folder=$folderFound")
             if (!MergeApply.succeeded(added, missing.size, folderFound)) {
                 Log.i(TAG, "mergeInto: fail-closed added=$added missing=${missing.size}")
                 return@withContext false
             }
             if (!sweepParkedIcons(svc, planName, missing)) return@withContext false
-            return@withContext folderNamed(svc, planName)
+            return@withContext findFolderOnWorkspace(svc, planName, "mergeInto verify") != null
         }
 
     override suspend fun verify(planName: String, packages: Set<String>): Boolean =
@@ -613,6 +611,11 @@ class AccessibilityFolderApplier(
         }
         delay(SETTLE_MS)
         val ok = addRemaining(svc, planName, apps, allowDragFallback = false)
+        if (!ok) {
+            // Sheet is still open. BACK would leave the page / strip the
+            // closed-folder icon; close via scrim so findFolder can see it.
+            ensureFolderClosed(svc)
+        }
         Log.i(TAG, "addViaManageApps: exit $planName ok=$ok")
         return ok
     }
@@ -1009,9 +1012,11 @@ class AccessibilityFolderApplier(
     }
 
     /**
-     * MERGE folder lookup: ignore System UI / Magnification windows,
-     * dismiss overlay chrome, retry once. HOME would leave the
-     * current workspace page.
+     * MERGE folder lookup for the *closed* workspace icon.
+     * An open sheet hides that icon (name is an EditText). After
+     * Manage-apps failure the sheet is still open — close it, then
+     * wait out Pixel's stripped (dock-only) tree. BACK is only for
+     * a real Magnification tutorial, never the apply notification.
      */
     private suspend fun findFolderOnWorkspace(
         svc: AccessibilityService,
@@ -1019,35 +1024,57 @@ class AccessibilityFolderApplier(
         reason: String,
     ): AccessibilityNodeInfo? {
         val h = svc.resources.displayMetrics.heightPixels
+        if (isOpenFolderSheet(nodesOfAllWindows(svc), planName)) {
+            Log.i(TAG, "findFolder: $planName sheet open ($reason); closing")
+            ensureFolderClosed(svc)
+        }
         findFolder(workspaceNodes(svc), planName, h)?.let { return it }
-        if (overlayChromeVisible(svc) || systemUiFocused(svc)) {
-            Log.i(TAG, "findFolder: miss $planName ($reason); dismissing overlay")
-            dismissOverlayChrome(svc)
+        if (magnificationOverlayVisible(svc)) {
+            Log.i(TAG, "findFolder: miss $planName ($reason); dismissing Magnification menu")
+            dismissMagnificationOverlay(svc)
             findFolder(workspaceNodes(svc), planName, h)?.let { return it }
         }
-        Log.i(TAG, "findFolder: miss $planName ($reason)")
+        repeat(CREATED_FOLDER_POLLS) { attempt ->
+            findFolder(workspaceNodes(svc), planName, h)?.let { return it }
+            val bottoms = workspaceNodes(svc)
+                .filter { isGenericFolderNode(it) && hasVisibleBounds(it) }
+                .map { node ->
+                    val r = Rect()
+                    node.getBoundsInScreen(r)
+                    r.bottom
+                }
+            val stripped = !NodeMatch.workspaceFolderVisible(bottoms, h)
+            Log.i(
+                TAG,
+                "findFolder: waiting $planName ($reason) attempt=$attempt stripped=$stripped",
+            )
+            if (stripped && attempt > 0) {
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                delay(SETTLE_MS)
+            } else {
+                delay(CREATED_FOLDER_POLL_MS)
+            }
+        }
+        findFolder(workspaceNodes(svc), planName, h)?.let { return it }
+        Log.i(
+            TAG,
+            "findFolder: miss $planName ($reason) sheet=${isOpenFolderSheet(nodesOfAllWindows(svc), planName)} " +
+                "sigs=${folderSignatures(svc)}",
+        )
         return null
     }
 
-    private fun overlayChromeVisible(svc: AccessibilityService): Boolean =
+    private fun magnificationOverlayVisible(svc: AccessibilityService): Boolean =
         nodesOfAllWindows(svc).any { node ->
             val label = nodeText(node) ?: nodeDesc(node) ?: return@any false
-            NodeMatch.isJunkFolderMemberLabel(label)
+            NodeMatch.isMagnificationOverlayLabel(label)
         }
 
-    private suspend fun dismissOverlayChrome(svc: AccessibilityService) {
-        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
-        delay(150L)
-        if (!overlayChromeVisible(svc) && !systemUiFocused(svc)) return
-        Log.i(TAG, "dismissOverlayChrome: Magnification/notification junk visible")
-        // BACK dismisses the a11y-button / Magnification menu. Do not HOME
-        // — HOME leaves the current workspace page.
+    private suspend fun dismissMagnificationOverlay(svc: AccessibilityService) {
+        if (!magnificationOverlayVisible(svc)) return
+        Log.i(TAG, "dismissOverlayChrome: Magnification tutorial visible")
         svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         delay(SETTLE_MS)
-        if (overlayChromeVisible(svc)) {
-            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-            delay(SETTLE_MS)
-        }
     }
 
     private suspend fun folderMemberLabels(
@@ -1070,7 +1097,6 @@ class AccessibilityFolderApplier(
         val labels = memberLabelsFromOpenSheet(tree, planName)
         Log.i(TAG, "mergeInto: open $planName members=$labels sheet=${isOpenFolderSheet(tree, planName)}")
         ensureFolderClosed(svc)
-        dismissOverlayChrome(svc)
         return labels
     }
 

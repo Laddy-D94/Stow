@@ -498,6 +498,16 @@ class NodeMatchTest {
     }
 
     @Test
+    fun magnificationOverlayLabel_isTutorialOnly_notNotificationOrMagWord() {
+        assertTrue(NodeMatch.isMagnificationOverlayLabel("Tap a feature to start using it:"))
+        assertTrue(NodeMatch.isMagnificationOverlayLabel("Accessibility button"))
+        assertFalse(NodeMatch.isMagnificationOverlayLabel("Magnification"))
+        assertFalse(NodeMatch.isMagnificationOverlayLabel("44816 from Messages and 5 more"))
+        assertFalse(NodeMatch.isMagnificationOverlayLabel("Messages"))
+        assertFalse(NodeMatch.isMagnificationOverlayLabel(null))
+    }
+
+    @Test
     fun renamedFolderEdit_withoutHint_isFolderNameEdit() {
         assertTrue(
             NodeMatch.isFolderNameEdit(
