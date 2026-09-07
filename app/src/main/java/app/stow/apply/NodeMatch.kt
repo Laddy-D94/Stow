@@ -319,8 +319,55 @@ object NodeMatch {
             ?: return null
         if (planName.isNotBlank() && t.equals(planName, ignoreCase = true)) return null
         if (t.startsWith("Folder:", ignoreCase = true)) return null
+        if (isJunkFolderMemberLabel(t)) return null
         return t
     }
+
+    fun isLauncherPackage(packageName: String?): Boolean =
+        packageName == MustangProfile.LAUNCHER
+
+    /**
+     * System UI / Settings / TalkBack windows that sit on top of
+     * Pixel Launcher. Their nodes leak into `windows` walks and
+     * must not be treated as folders or folder members.
+     */
+    fun isOverlayChromePackage(packageName: String?): Boolean {
+        val p = packageName ?: return false
+        if (isLauncherPackage(p)) return false
+        val lower = p.lowercase()
+        return lower == "com.android.systemui" ||
+            lower == "com.android.settings" ||
+            "accessibility" in lower ||
+            "talkback" in lower ||
+            "marvin" in lower
+    }
+
+    /**
+     * Magnification / accessibility-button tutorial and notification
+     * shade rows observed on mustang: "Tap a feature to start using it:",
+     * "Magnification", "44816 from Messages and 5 more".
+     */
+    fun isJunkFolderMemberLabel(label: String?): Boolean {
+        val t = label?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val lower = t.lowercase()
+        if (lower in OVERLAY_FEATURE_LABELS) return true
+        if (lower.startsWith("tap a feature to start using it")) return true
+        if (lower.startsWith("accessibility button")) return true
+        if (NOTIFICATION_AND_MORE.containsMatchIn(t)) return true
+        return false
+    }
+
+    private val OVERLAY_FEATURE_LABELS = setOf(
+        "magnification",
+        "accessibility",
+        "accessibility menu",
+        "select to speak",
+        "live transcribe",
+        "voice access",
+    )
+
+    private val NOTIFICATION_AND_MORE =
+        Regex("""\d+\s+from\s+.+\s+and\s+\d+\s+more""", RegexOption.IGNORE_CASE)
 
     fun isWidgetContainer(resourceId: String?): Boolean {
         val id = resourceId ?: return false

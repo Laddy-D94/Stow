@@ -134,11 +134,13 @@ class AccessibilityFolderApplier(
             if (!ensureWorkspace(svc)) return@withContext false
             if (apps.isEmpty()) return@withContext true
             dismissShade(svc)
+            dismissOverlayChrome(svc)
             val already = folderMemberLabels(svc, planName)
             val missing = apps.filter { labelOf(it) !in already }
             Log.i(TAG, "mergeInto: $planName already=$already missing=${missing.map(labelOf)}")
             if (missing.isEmpty()) return@withContext true
             if (addViaManageApps(svc, planName, missing)) return@withContext true
+            dismissOverlayChrome(svc)
             if (!ensureWorkspace(svc)) return@withContext false
             var added = 0
             var skipped = 0
@@ -417,7 +419,10 @@ class AccessibilityFolderApplier(
     private suspend fun parkFromDrawer(svc: AccessibilityService, app: ComponentRef): Boolean {
         val label = labelOf(app)
         dismissShade(svc)
-        if (!stayOnWorkspace(svc)) return false
+        if (!stayOnWorkspace(svc)) {
+            Log.i(TAG, "parkFromDrawer: stayOnWorkspace false for $label")
+            return false
+        }
         if (awaitIconOnWorkspace(svc, label, ALREADY_ON_HOME_POLLS)) {
             Log.i(TAG, "parkFromDrawer: $label already on workspace")
             return true
@@ -596,11 +601,20 @@ class AccessibilityFolderApplier(
         planName: String,
         apps: List<ComponentRef>,
     ): Boolean {
-        val h = svc.resources.displayMetrics.heightPixels
-        val folder = findFolder(nodesOf(svc).orEmpty(), planName, h) ?: return false
-        if (!click(folder)) return false
+        Log.i(TAG, "addViaManageApps: enter $planName apps=${apps.map(labelOf)}")
+        val folder = findFolderOnWorkspace(svc, planName, "addViaManageApps")
+        if (folder == null) {
+            Log.i(TAG, "addViaManageApps: exit $planName fail=findFolder")
+            return false
+        }
+        if (!click(folder)) {
+            Log.i(TAG, "addViaManageApps: exit $planName fail=clickFolder")
+            return false
+        }
         delay(SETTLE_MS)
-        return addRemaining(svc, planName, apps, allowDragFallback = false)
+        val ok = addRemaining(svc, planName, apps, allowDragFallback = false)
+        Log.i(TAG, "addViaManageApps: exit $planName ok=$ok")
+        return ok
     }
 
     private suspend fun dragAppIntoFolder(
@@ -608,20 +622,20 @@ class AccessibilityFolderApplier(
         planName: String,
         app: ComponentRef,
     ): Boolean {
+        val label = labelOf(app)
+        var folder = findFolderOnWorkspace(svc, planName, "dragAppIntoFolder before park")
+            ?: return false
         var infos = workspaceInfos(svc)
-        val h = svc.resources.displayMetrics.heightPixels
-        var folder = findFolder(infos.map { it.node }, planName, h) ?: return false
         val dm = svc.resources.displayMetrics
         var icon = findWorkspaceIcon(
             infos,
-            labelOf(app),
+            label,
             excluding = folder,
             allAppsClosed = true,
             skipDock = true,
             screenHeight = dm.heightPixels,
             screenWidth = dm.widthPixels,
         )
-        val label = labelOf(app)
         if (icon == null) {
             icon = findWorkspaceIconAcrossPages(svc, label, excluding = folder, skipDock = true)
         }
@@ -634,7 +648,8 @@ class AccessibilityFolderApplier(
             }
             if (!stayOnWorkspace(svc)) return false
             infos = workspaceInfos(svc)
-            folder = findFolder(infos.map { it.node }, planName, h) ?: return false
+            folder = findFolderOnWorkspace(svc, planName, "dragAppIntoFolder after park")
+                ?: return false
             icon = findWorkspaceIcon(
                 infos,
                 label,
@@ -875,7 +890,10 @@ class AccessibilityFolderApplier(
             val add = nodesOf(svc)?.firstOrNull(::isAddNode) ?: return false
             return click(add)
         }
-        if (!allowDragFallback) return false
+        if (!allowDragFallback) {
+            Log.i(TAG, "addViaManageApps: no Manage apps for $planName")
+            return false
+        }
         if (!stayOnWorkspace(svc)) return false
         var added = 0
         var skipped = 0
@@ -990,14 +1008,56 @@ class AccessibilityFolderApplier(
         return findFolder(workspaceNodes(svc), planName, h) != null
     }
 
+    /**
+     * MERGE folder lookup: ignore System UI / Magnification windows,
+     * dismiss overlay chrome, retry once. HOME would leave the
+     * current workspace page.
+     */
+    private suspend fun findFolderOnWorkspace(
+        svc: AccessibilityService,
+        planName: String,
+        reason: String,
+    ): AccessibilityNodeInfo? {
+        val h = svc.resources.displayMetrics.heightPixels
+        findFolder(workspaceNodes(svc), planName, h)?.let { return it }
+        if (overlayChromeVisible(svc) || systemUiFocused(svc)) {
+            Log.i(TAG, "findFolder: miss $planName ($reason); dismissing overlay")
+            dismissOverlayChrome(svc)
+            findFolder(workspaceNodes(svc), planName, h)?.let { return it }
+        }
+        Log.i(TAG, "findFolder: miss $planName ($reason)")
+        return null
+    }
+
+    private fun overlayChromeVisible(svc: AccessibilityService): Boolean =
+        nodesOfAllWindows(svc).any { node ->
+            val label = nodeText(node) ?: nodeDesc(node) ?: return@any false
+            NodeMatch.isJunkFolderMemberLabel(label)
+        }
+
+    private suspend fun dismissOverlayChrome(svc: AccessibilityService) {
+        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+        delay(150L)
+        if (!overlayChromeVisible(svc) && !systemUiFocused(svc)) return
+        Log.i(TAG, "dismissOverlayChrome: Magnification/notification junk visible")
+        // BACK dismisses the a11y-button / Magnification menu. Do not HOME
+        // — HOME leaves the current workspace page.
+        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        delay(SETTLE_MS)
+        if (overlayChromeVisible(svc)) {
+            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            delay(SETTLE_MS)
+        }
+    }
+
     private suspend fun folderMemberLabels(
         svc: AccessibilityService,
         planName: String,
     ): Set<String> {
         var tree = nodesOfAllWindows(svc)
         if (!isOpenFolderSheet(tree, planName)) {
-            val h = svc.resources.displayMetrics.heightPixels
-            val folder = findFolder(workspaceNodes(svc), planName, h) ?: return emptySet()
+            val folder = findFolderOnWorkspace(svc, planName, "folderMemberLabels")
+                ?: return emptySet()
             dismissShade(svc)
             val opened = click(folder)
             if (!opened || !isOpenFolderSheet(nodesOfAllWindows(svc), planName)) {
@@ -1010,6 +1070,7 @@ class AccessibilityFolderApplier(
         val labels = memberLabelsFromOpenSheet(tree, planName)
         Log.i(TAG, "mergeInto: open $planName members=$labels sheet=${isOpenFolderSheet(tree, planName)}")
         ensureFolderClosed(svc)
+        dismissOverlayChrome(svc)
         return labels
     }
 
@@ -1025,7 +1086,10 @@ class AccessibilityFolderApplier(
         field?.getBoundsInScreen(fieldBounds)
         return tree.mapNotNull { node ->
             if (isNameFieldNode(node)) return@mapNotNull null
-            if (NodeMatch.isImePackage(node.packageName?.toString())) return@mapNotNull null
+            val pkg = node.packageName?.toString()
+            if (NodeMatch.isImePackage(pkg)) return@mapNotNull null
+            if (NodeMatch.isOverlayChromePackage(pkg)) return@mapNotNull null
+            if (pkg != null && !NodeMatch.isLauncherPackage(pkg)) return@mapNotNull null
             val r = Rect()
             node.getBoundsInScreen(r)
             val inContent = contentBounds.width() > 0 &&
@@ -1529,7 +1593,11 @@ class AccessibilityFolderApplier(
             planName: String,
             screenHeight: Int = 0,
         ): AccessibilityNodeInfo? {
-            val hits = nodes.filter { isFolderNode(it, planName) && hasVisibleBounds(it) }
+            val hits = nodes.filter { node ->
+                isFolderNode(node, planName) &&
+                    hasVisibleBounds(node) &&
+                    !NodeMatch.isOverlayChromePackage(node.packageName?.toString())
+            }
             if (hits.isEmpty()) return null
             if (screenHeight <= 0) return hits.firstOrNull()
             return hits.firstOrNull { node ->
