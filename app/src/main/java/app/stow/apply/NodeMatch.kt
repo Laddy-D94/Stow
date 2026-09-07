@@ -358,13 +358,27 @@ object NodeMatch {
     }
 
     /**
-     * The Magnification *tutorial sheet* only. Pixel's persistent
-     * navbar "Accessibility button" is always in the tree with Mag
-     * off — matching that caused a false BACK off the StowTest page.
+     * The tutorial *sentence* only. Not enough to BACK: Pixel keeps
+     * this string in the a11y tree with Mag off (Hands mustang).
      */
     fun isMagnificationOverlayLabel(label: String?): Boolean {
         val t = label?.trim()?.lowercase() ?: return false
         return t.startsWith("tap a feature to start using it")
+    }
+
+    /**
+     * Real Magnification tutorial UI: the sentence in a Settings /
+     * System UI overlay window. Launcher leftovers must not match.
+     * MERGE still must not BACK even when this is true — shade/scrim
+     * only — but this is what Hands can treat as "tutorial is up."
+     */
+    fun isActionableMagnificationTutorial(
+        text: String?,
+        desc: String?,
+        packageName: String?,
+    ): Boolean {
+        if (!isOverlayChromePackage(packageName)) return false
+        return isMagnificationOverlayLabel(text) || isMagnificationOverlayLabel(desc)
     }
 
     private val OVERLAY_FEATURE_LABELS = setOf(

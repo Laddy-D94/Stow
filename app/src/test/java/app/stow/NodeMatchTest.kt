@@ -507,6 +507,27 @@ class NodeMatchTest {
         assertFalse(NodeMatch.isMagnificationOverlayLabel("Messages"))
         assertFalse(NodeMatch.isMagnificationOverlayLabel(null))
         assertTrue(NodeMatch.isJunkFolderMemberLabel("Accessibility button"))
+        assertFalse(
+            NodeMatch.isActionableMagnificationTutorial(
+                text = "Tap a feature to start using it:",
+                desc = null,
+                packageName = "com.google.android.apps.nexuslauncher",
+            ),
+        )
+        assertFalse(
+            NodeMatch.isActionableMagnificationTutorial(
+                text = "Tap a feature to start using it:",
+                desc = null,
+                packageName = null,
+            ),
+        )
+        assertTrue(
+            NodeMatch.isActionableMagnificationTutorial(
+                text = "Tap a feature to start using it:",
+                desc = null,
+                packageName = "com.android.settings",
+            ),
+        )
     }
 
     @Test
