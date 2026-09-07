@@ -500,11 +500,13 @@ class NodeMatchTest {
     @Test
     fun magnificationOverlayLabel_isTutorialOnly_notNotificationOrMagWord() {
         assertTrue(NodeMatch.isMagnificationOverlayLabel("Tap a feature to start using it:"))
-        assertTrue(NodeMatch.isMagnificationOverlayLabel("Accessibility button"))
+        assertFalse(NodeMatch.isMagnificationOverlayLabel("Accessibility button"))
+        assertFalse(NodeMatch.isMagnificationOverlayLabel("Accessibility button, double tap to activate"))
         assertFalse(NodeMatch.isMagnificationOverlayLabel("Magnification"))
         assertFalse(NodeMatch.isMagnificationOverlayLabel("44816 from Messages and 5 more"))
         assertFalse(NodeMatch.isMagnificationOverlayLabel("Messages"))
         assertFalse(NodeMatch.isMagnificationOverlayLabel(null))
+        assertTrue(NodeMatch.isJunkFolderMemberLabel("Accessibility button"))
     }
 
     @Test

@@ -1034,34 +1034,50 @@ class AccessibilityFolderApplier(
             dismissMagnificationOverlay(svc)
             findFolder(workspaceNodes(svc), planName, h)?.let { return it }
         }
-        repeat(CREATED_FOLDER_POLLS) { attempt ->
-            findFolder(workspaceNodes(svc), planName, h)?.let { return it }
-            val bottoms = workspaceNodes(svc)
-                .filter { isGenericFolderNode(it) && hasVisibleBounds(it) }
-                .map { node ->
-                    val r = Rect()
-                    node.getBoundsInScreen(r)
-                    r.bottom
-                }
-            val stripped = !NodeMatch.workspaceFolderVisible(bottoms, h)
-            Log.i(
-                TAG,
-                "findFolder: waiting $planName ($reason) attempt=$attempt stripped=$stripped",
-            )
-            if (stripped && attempt > 0) {
-                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-                delay(SETTLE_MS)
-            } else {
-                delay(CREATED_FOLDER_POLL_MS)
+        val bottoms = workspaceNodes(svc)
+            .filter { isGenericFolderNode(it) && hasVisibleBounds(it) }
+            .map { node ->
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                r.bottom
             }
+        val stripped = !NodeMatch.workspaceFolderVisible(bottoms, h)
+        if (stripped) {
+            repeat(CREATED_FOLDER_POLLS) { attempt ->
+                findFolder(workspaceNodes(svc), planName, h)?.let { return it }
+                Log.i(TAG, "findFolder: waiting $planName ($reason) attempt=$attempt stripped=true")
+                if (attempt > 0) {
+                    svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                    delay(SETTLE_MS)
+                } else {
+                    delay(CREATED_FOLDER_POLL_MS)
+                }
+            }
+            findFolder(workspaceNodes(svc), planName, h)?.let { return it }
         }
-        findFolder(workspaceNodes(svc), planName, h)?.let { return it }
+        findFolderAcrossPages(svc, planName, reason)?.let { return it }
         Log.i(
             TAG,
             "findFolder: miss $planName ($reason) sheet=${isOpenFolderSheet(nodesOfAllWindows(svc), planName)} " +
                 "sigs=${folderSignatures(svc)}",
         )
         return null
+    }
+
+    /** StowTest may be on another page after a false BACK or park HOME. */
+    private suspend fun findFolderAcrossPages(
+        svc: AccessibilityService,
+        planName: String,
+        reason: String,
+    ): AccessibilityNodeInfo? {
+        val h = svc.resources.displayMetrics.heightPixels
+        val found = scanWorkspacePages(svc) {
+            findFolder(workspaceNodes(svc), planName, h)
+        }
+        if (found != null) {
+            Log.i(TAG, "findFolder: $planName on other workspace page ($reason)")
+        }
+        return found
     }
 
     private fun magnificationOverlayVisible(svc: AccessibilityService): Boolean =

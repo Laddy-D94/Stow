@@ -351,20 +351,20 @@ object NodeMatch {
         val t = label?.trim()?.takeIf { it.isNotEmpty() } ?: return false
         val lower = t.lowercase()
         if (lower in OVERLAY_FEATURE_LABELS) return true
+        if (lower.startsWith("accessibility button")) return true
         if (isMagnificationOverlayLabel(t)) return true
         if (NOTIFICATION_AND_MORE.containsMatchIn(t)) return true
         return false
     }
 
     /**
-     * The a11y-button / Magnification *menu*, not a notification row
-     * and not the word Magnification alone. BACK is only safe here.
-     * Apply's own System UI notification must not trip this.
+     * The Magnification *tutorial sheet* only. Pixel's persistent
+     * navbar "Accessibility button" is always in the tree with Mag
+     * off — matching that caused a false BACK off the StowTest page.
      */
     fun isMagnificationOverlayLabel(label: String?): Boolean {
         val t = label?.trim()?.lowercase() ?: return false
-        return t.startsWith("tap a feature to start using it") ||
-            t.startsWith("accessibility button")
+        return t.startsWith("tap a feature to start using it")
     }
 
     private val OVERLAY_FEATURE_LABELS = setOf(
