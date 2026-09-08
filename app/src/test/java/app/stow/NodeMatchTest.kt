@@ -484,6 +484,91 @@ class NodeMatchTest {
         assertTrue(NodeMatch.isOverlayChromePackage("com.google.android.accessibility.switchaccess"))
         assertFalse(NodeMatch.isOverlayChromePackage(null))
         assertFalse(NodeMatch.isOverlayChromePackage("com.android.chrome"))
+        assertFalse(NodeMatch.isOverlayChromePackage("app.stow"))
+    }
+
+    @Test
+    fun stowConfirm_isSelfOverlay_notChrome() {
+        assertTrue(NodeMatch.isSelfOverlayPackage("app.stow"))
+        assertTrue(NodeMatch.isSelfOverlayPackage("app.stow.debug"))
+        assertTrue(NodeMatch.isIgnoredLauncherReadPackage("app.stow"))
+        assertTrue(NodeMatch.isIgnoredLauncherReadPackage("com.android.systemui"))
+        assertFalse(NodeMatch.isSelfOverlayPackage("com.google.android.apps.nexuslauncher"))
+        assertFalse(NodeMatch.isSelfOverlayPackage(null))
+        assertFalse(NodeMatch.isIgnoredLauncherReadPackage("com.google.android.apps.nexuslauncher"))
+        assertFalse(NodeMatch.isIgnoredLauncherReadPackage("com.android.chrome"))
+    }
+
+    @Test
+    fun confirmOverFolder_dumpPrefersLauncher_notSheetBlind() {
+        val windows = listOf(
+            "app.stow",
+            "com.android.systemui",
+            "com.google.android.apps.nexuslauncher",
+            "com.google.android.inputmethod.latin",
+        )
+        assertEquals(
+            listOf(
+                "com.google.android.apps.nexuslauncher",
+                "com.google.android.inputmethod.latin",
+            ),
+            NodeMatch.dumpPackagesForLauncherRead(windows),
+        )
+        assertTrue(
+            NodeMatch.isLauncherFolderSheet(
+                packageName = "com.google.android.apps.nexuslauncher",
+                resourceId = "com.google.android.apps.nexuslauncher:id/folder_content",
+                planName = "WhatsApp",
+                launcherWindowPresent = true,
+            ),
+        )
+        assertFalse(
+            NodeMatch.isLauncherFolderSheet(
+                packageName = "app.stow",
+                resourceId = null,
+                className = "android.widget.Button",
+                text = "Confirm",
+                planName = "WhatsApp",
+                launcherWindowPresent = true,
+            ),
+        )
+        assertFalse(
+            NodeMatch.isLauncherFolderSheet(
+                packageName = "app.stow",
+                resourceId = null,
+                className = "android.widget.TextView",
+                text = "WhatsApp — merge 1 new (had 3)",
+                planName = "WhatsApp",
+                launcherWindowPresent = true,
+            ),
+        )
+    }
+
+    @Test
+    fun confirmOnly_dumpIsNotFolderSheet() {
+        assertEquals(emptyList<String?>(), NodeMatch.dumpPackagesForLauncherRead(listOf("app.stow")))
+        assertFalse(NodeMatch.keepDumpWindowForLauncherRead("app.stow", launcherWindowPresent = false))
+        assertFalse(
+            NodeMatch.isLauncherFolderSheet(
+                packageName = "app.stow",
+                resourceId = null,
+                className = "android.widget.Button",
+                text = "Confirm",
+                planName = "WhatsApp",
+                launcherWindowPresent = false,
+            ),
+        )
+        assertFalse(
+            NodeMatch.isLauncherFolderSheet(
+                packageName = "app.stow",
+                resourceId = null,
+                className = "android.widget.EditText",
+                text = "WhatsApp",
+                editable = true,
+                planName = "WhatsApp",
+                launcherWindowPresent = false,
+            ),
+        )
     }
 
     @Test

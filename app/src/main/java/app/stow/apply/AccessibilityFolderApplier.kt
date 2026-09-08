@@ -1148,7 +1148,12 @@ class AccessibilityFolderApplier(
             tree = nodesOfAllWindows(svc)
         }
         val labels = memberLabelsFromOpenSheet(tree, planName)
-        Log.i(TAG, "mergeInto: open $planName members=$labels sheet=${isOpenFolderSheet(tree, planName)}")
+        val dumpPkgs = tree.mapNotNull { it.packageName?.toString() }.distinct()
+        Log.i(
+            TAG,
+            "mergeInto: open $planName members=$labels sheet=${isOpenFolderSheet(tree, planName)} " +
+                "dumpPkgs=$dumpPkgs",
+        )
         ensureFolderClosed(svc)
         return labels
     }
@@ -1196,9 +1201,14 @@ class AccessibilityFolderApplier(
     private fun isOpenFolderSheet(
         tree: List<AccessibilityNodeInfo>,
         planName: String,
-    ): Boolean =
-        tree.any { NodeMatch.isFolderContent(it.viewIdResourceName) } ||
-            tree.any { isSheetNameField(it, planName) }
+    ): Boolean {
+        val launcherPresent = tree.any { NodeMatch.isLauncherPackage(it.packageName?.toString()) }
+        return tree.any { node ->
+            val pkg = node.packageName?.toString()
+            if (!NodeMatch.keepDumpWindowForLauncherRead(pkg, launcherPresent)) return@any false
+            NodeMatch.isFolderContent(node.viewIdResourceName) || isSheetNameField(node, planName)
+        }
+    }
 
     private suspend fun ensureFolderClosed(svc: AccessibilityService) {
         repeat(4) {
@@ -1515,8 +1525,37 @@ class AccessibilityFolderApplier(
         private val allAppsLabels = listOf("All apps", "Apps")
 
         private fun nodesOf(svc: AccessibilityService): List<AccessibilityNodeInfo>? {
-            val root = svc.rootInActiveWindow ?: return null
+            val roots = dumpRoots(svc)
+            val root = roots.firstOrNull {
+                NodeMatch.isLauncherPackage(it.packageName?.toString())
+            } ?: roots.firstOrNull() ?: return null
             return collect(root)
+        }
+
+        /**
+         * Prefer Pixel Launcher (and IME) windows. Stow Confirm
+         * over an open folder sheet is window-blind if we dump
+         * `rootInActiveWindow` only.
+         */
+        private fun dumpRoots(svc: AccessibilityService): List<AccessibilityNodeInfo> {
+            val seen = HashSet<Int>()
+            val offered = mutableListOf<AccessibilityNodeInfo>()
+            fun offer(root: AccessibilityNodeInfo?) {
+                if (root == null) return
+                if (!seen.add(System.identityHashCode(root))) return
+                offered += root
+            }
+            offer(svc.rootInActiveWindow)
+            svc.windows?.forEach { offer(it.root) }
+            val hasLauncher = offered.any {
+                NodeMatch.isLauncherPackage(it.packageName?.toString())
+            }
+            return offered.filter {
+                NodeMatch.keepDumpWindowForLauncherRead(
+                    it.packageName?.toString(),
+                    hasLauncher,
+                )
+            }
         }
 
         private fun workspaceNodes(svc: AccessibilityService): List<AccessibilityNodeInfo> =
@@ -1551,13 +1590,10 @@ class AccessibilityFolderApplier(
         private fun workspaceInfos(svc: AccessibilityService): List<NodeInfo> {
             val out = mutableListOf<NodeInfo>()
             val seen = HashSet<Int>()
-            fun addTree(root: AccessibilityNodeInfo?) {
-                if (root == null) return
-                if (!seen.add(System.identityHashCode(root))) return
+            for (root in dumpRoots(svc)) {
+                if (!seen.add(System.identityHashCode(root))) continue
                 out += collectInfo(root)
             }
-            addTree(svc.rootInActiveWindow)
-            svc.windows?.forEach { addTree(it.root) }
             return out
         }
 
@@ -1629,13 +1665,10 @@ class AccessibilityFolderApplier(
         private fun nodesOfAllWindows(svc: AccessibilityService): List<AccessibilityNodeInfo> {
             val out = mutableListOf<AccessibilityNodeInfo>()
             val seen = HashSet<Int>()
-            fun addTree(root: AccessibilityNodeInfo?) {
-                if (root == null) return
-                if (!seen.add(System.identityHashCode(root))) return
+            for (root in dumpRoots(svc)) {
+                if (!seen.add(System.identityHashCode(root))) continue
                 out += collect(root)
             }
-            addTree(svc.rootInActiveWindow)
-            svc.windows?.forEach { addTree(it.root) }
             return out
         }
 
@@ -1675,7 +1708,7 @@ class AccessibilityFolderApplier(
             val hits = nodes.filter { node ->
                 isFolderNode(node, planName) &&
                     hasVisibleBounds(node) &&
-                    !NodeMatch.isOverlayChromePackage(node.packageName?.toString())
+                    !NodeMatch.isIgnoredLauncherReadPackage(node.packageName?.toString())
             }
             if (hits.isEmpty()) return null
             if (screenHeight <= 0) return hits.firstOrNull()
