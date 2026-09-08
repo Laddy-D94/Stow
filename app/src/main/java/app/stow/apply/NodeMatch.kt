@@ -326,20 +326,80 @@ object NodeMatch {
     fun isLauncherPackage(packageName: String?): Boolean =
         packageName == MustangProfile.LAUNCHER
 
+    /** Stow's own activity / Confirm overlay (`app.stow`). */
+    fun isSelfOverlayPackage(packageName: String?): Boolean {
+        val p = packageName ?: return false
+        return p == STOW_PACKAGE || p.startsWith("$STOW_PACKAGE.")
+    }
+
+    /**
+     * Packages that must not be treated as launcher folder sheets
+     * or workspace icons: Stow Confirm, System UI, Settings, TalkBack.
+     */
+    fun isIgnoredLauncherReadPackage(packageName: String?): Boolean =
+        isSelfOverlayPackage(packageName) || isOverlayChromePackage(packageName)
+
     /**
      * System UI / Settings / TalkBack windows that sit on top of
      * Pixel Launcher. Their nodes leak into `windows` walks and
      * must not be treated as folders or folder members.
+     * Stow Confirm is [isSelfOverlayPackage], not chrome — Mag
+     * tutorial matching must stay Settings/System UI only.
      */
     fun isOverlayChromePackage(packageName: String?): Boolean {
         val p = packageName ?: return false
-        if (isLauncherPackage(p)) return false
+        if (isLauncherPackage(p) || isSelfOverlayPackage(p)) return false
         val lower = p.lowercase()
         return lower == "com.android.systemui" ||
             lower == "com.android.settings" ||
             "accessibility" in lower ||
             "talkback" in lower ||
             "marvin" in lower
+    }
+
+    /**
+     * Windows to walk when reading an open Pixel folder
+     * (`mergeInto: open`). uiautomator / `rootInActiveWindow` is
+     * window-blind: Stow Confirm over the sheet dumps as
+     * members=[] sheet=false. Prefer launcher (and IME for
+     * rename Done). Never keep Confirm.
+     */
+    fun keepDumpWindowForLauncherRead(
+        packageName: String?,
+        launcherWindowPresent: Boolean,
+    ): Boolean {
+        if (isSelfOverlayPackage(packageName)) return false
+        if (isOverlayChromePackage(packageName)) return false
+        if (isImePackage(packageName)) return true
+        if (launcherWindowPresent) return isLauncherPackage(packageName)
+        return true
+    }
+
+    fun dumpPackagesForLauncherRead(windowPackages: List<String?>): List<String?> {
+        val hasLauncher = windowPackages.any(::isLauncherPackage)
+        return windowPackages.filter { keepDumpWindowForLauncherRead(it, hasLauncher) }
+    }
+
+    /**
+     * True when this node is the open Pixel folder sheet — not
+     * Stow Confirm, not overlay chrome. A Confirm-only dump is
+     * not a sheet even if labels mention the plan name.
+     */
+    fun isLauncherFolderSheet(
+        packageName: String?,
+        resourceId: String?,
+        className: String? = null,
+        text: String? = null,
+        hint: String? = null,
+        editable: Boolean = false,
+        planName: String,
+        launcherWindowPresent: Boolean,
+    ): Boolean {
+        if (!keepDumpWindowForLauncherRead(packageName, launcherWindowPresent)) {
+            return false
+        }
+        return isFolderContent(resourceId) ||
+            isFolderNameEdit(className, resourceId, text, hint, editable, planName)
     }
 
     /**
@@ -380,6 +440,8 @@ object NodeMatch {
         if (!isOverlayChromePackage(packageName)) return false
         return isMagnificationOverlayLabel(text) || isMagnificationOverlayLabel(desc)
     }
+
+    private const val STOW_PACKAGE = "app.stow"
 
     private val OVERLAY_FEATURE_LABELS = setOf(
         "magnification",
